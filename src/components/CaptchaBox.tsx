@@ -126,7 +126,6 @@ export const CaptchaBox: React.FC<CaptchaBoxProps> = ({
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
           <span>Security Verification (CAPTCHA)</span>
         </label>
-        <span className="text-[10px] text-neutral-400 dark:text-neutral-500 font-mono">Anti-Bot Shield</span>
       </div>
 
       <div className="flex items-center space-x-2">
