@@ -37,9 +37,21 @@ import {
   ArrowUp,
   ArrowDown,
   FolderOpen,
+  Bold,
+  Italic,
+  Strikethrough,
+  Code,
+  Smile,
 } from 'lucide-react';
 import type { BotFlow, BotStep, BotButton, BotMediaItem } from '../types/index.ts';
 import { uploadMediaFile } from '../lib/services.ts';
+import { CHATBOT_DYNAMIC_VARIABLES } from '../lib/dynamicVariables.ts';
+import {
+  applyWhatsAppFormat,
+  hasWhatsAppFormatting,
+  renderWhatsAppText,
+  WHATSAPP_QUICK_EMOJIS,
+} from '../lib/whatsappFormat.tsx';
 
 function isSafeMediaHref(url?: string): boolean {
   if (!url) return false;
@@ -352,6 +364,8 @@ export const VisualNodeFlowCanvas: React.FC<VisualNodeFlowCanvasProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const multiFileInputRef = useRef<HTMLInputElement>(null);
+  const messageBodyRef = useRef<HTMLTextAreaElement>(null);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadStatusText, setUploadStatusText] = useState<string | null>(null);
@@ -1955,13 +1969,13 @@ export const VisualNodeFlowCanvas: React.FC<VisualNodeFlowCanvasProps> = ({
                       {/* Header text or link preview */}
                       {node.headerText && (
                         <div className="text-[10px] font-bold text-neutral-800 dark:text-neutral-200">
-                          {node.headerText}
+                          {renderWhatsAppText(node.headerText)}
                         </div>
                       )}
 
                       {/* Message body preview */}
                       <div className="p-2 rounded-xl bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-100 dark:border-neutral-800 text-[10px] leading-relaxed text-neutral-700 dark:text-neutral-300 max-h-24 overflow-y-auto whitespace-pre-wrap">
-                        {node.body}
+                        {renderWhatsAppText(node.body)}
                       </div>
 
                       {/* Interactive Buttons (Each with its own output connector dot - SUPPORTS MULTIPLE TARGET NODES!) */}
@@ -2422,17 +2436,153 @@ export const VisualNodeFlowCanvas: React.FC<VisualNodeFlowCanvasProps> = ({
                   </span>
                 )}
               </div>
-              <textarea
-                rows={4}
-                value={editingNode.body || ''}
-                onChange={(e) => updateEditingNode({ body: e.target.value })}
-                className="w-full px-3 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white font-sans text-xs focus:outline-hidden focus:ring-2 focus:ring-emerald-500 leading-relaxed"
-                placeholder={
-                  editingNode.type === 'media' || editingNode.type === 'multi_media'
-                    ? 'Optional caption (leave blank to send only the plain files)...'
-                    : 'Type message content (leave blank for plain message)...'
-                }
-              />
+
+              {/* Rich WhatsApp Formatting Toolbar + Select Variable Dropdown */}
+              <div className="rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500">
+                <div className="px-2 py-1.5 bg-neutral-50 dark:bg-neutral-900/70 border-b border-neutral-200 dark:border-neutral-700 flex flex-wrap items-center justify-between gap-1.5">
+                  {/* Formatting Icons: Bold, Italic, Strike, Code, Emoji */}
+                  <div className="flex items-center space-x-0.5 relative">
+                    {[
+                      { icon: Bold, marker: '*', title: 'Bold (*text*)' },
+                      { icon: Italic, marker: '_', title: 'Italic (_text_)' },
+                      { icon: Strikethrough, marker: '~', title: 'Strikethrough (~text~)' },
+                      { icon: Code, marker: '```', title: 'Monospace (```text```)' },
+                    ].map(({ icon: IconComp, marker, title }) => (
+                      <button
+                        key={title}
+                        type="button"
+                        title={title}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          const el = messageBodyRef.current;
+                          const cur = editingNode.body || '';
+                          const start = el?.selectionStart ?? cur.length;
+                          const end = el?.selectionEnd ?? cur.length;
+                          const { nextValue, selStart, selEnd } = applyWhatsAppFormat(cur, start, end, marker);
+                          updateEditingNode({ body: nextValue });
+                          requestAnimationFrame(() => {
+                            if (el) {
+                              el.focus();
+                              el.setSelectionRange(selStart, selEnd);
+                            }
+                          });
+                        }}
+                        className="p-1.5 rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200/80 dark:hover:bg-neutral-700 cursor-pointer transition-colors"
+                      >
+                        <IconComp className="w-3.5 h-3.5" />
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      title="Insert Emoji"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setShowEmojiPicker((prev) => !prev)}
+                      className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                        showEmojiPicker
+                          ? 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300'
+                          : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200/80 dark:hover:bg-neutral-700'
+                      }`}
+                    >
+                      <Smile className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Select Variable Dropdown */}
+                  <select
+                    aria-label="Insert dynamic variable"
+                    value=""
+                    onChange={(e) => {
+                      const token = e.target.value;
+                      if (!token) return;
+                      const el = messageBodyRef.current;
+                      const cur = editingNode.body || '';
+                      if (!el) {
+                        updateEditingNode({ body: `${cur}${token}` });
+                        return;
+                      }
+                      const start = el.selectionStart ?? cur.length;
+                      const end = el.selectionEnd ?? cur.length;
+                      const nextVal = `${cur.slice(0, start)}${token}${cur.slice(end)}`;
+                      updateEditingNode({ body: nextVal });
+                      requestAnimationFrame(() => {
+                        el.focus();
+                        const nextCaret = start + token.length;
+                        el.setSelectionRange(nextCaret, nextCaret);
+                      });
+                    }}
+                    className="max-w-[155px] px-2 py-1 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-[11px] font-semibold text-neutral-800 dark:text-neutral-100 cursor-pointer focus:outline-hidden focus:ring-1 focus:ring-emerald-500"
+                  >
+                    <option value="">Select Variable</option>
+                    {CHATBOT_DYNAMIC_VARIABLES.map((v) => (
+                      <option key={v.key} value={v.token}>
+                        {v.key}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Quick Emoji Bar */}
+                {showEmojiPicker && (
+                  <div className="px-2 py-1.5 bg-neutral-50/90 dark:bg-neutral-900/90 border-b border-neutral-200 dark:border-neutral-700 flex flex-wrap gap-1">
+                    {WHATSAPP_QUICK_EMOJIS.map((em) => (
+                      <button
+                        key={em}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          const el = messageBodyRef.current;
+                          const cur = editingNode.body || '';
+                          const start = el?.selectionStart ?? cur.length;
+                          const end = el?.selectionEnd ?? cur.length;
+                          const nextVal = `${cur.slice(0, start)}${em}${cur.slice(end)}`;
+                          updateEditingNode({ body: nextVal });
+                          setShowEmojiPicker(false);
+                          requestAnimationFrame(() => {
+                            if (el) {
+                              el.focus();
+                              el.setSelectionRange(start + em.length, start + em.length);
+                            }
+                          });
+                        }}
+                        className="w-6 h-6 rounded hover:bg-neutral-200 dark:hover:bg-neutral-700 flex items-center justify-center text-sm cursor-pointer"
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <textarea
+                  ref={messageBodyRef}
+                  rows={5}
+                  maxLength={1024}
+                  value={editingNode.body || ''}
+                  onChange={(e) => updateEditingNode({ body: e.target.value })}
+                  className="w-full px-3 py-2.5 bg-transparent text-neutral-900 dark:text-white font-sans text-xs focus:outline-hidden leading-relaxed resize-y"
+                  placeholder={
+                    editingNode.type === 'media' || editingNode.type === 'multi_media'
+                      ? 'Optional caption (e.g. Hello {{profilename}} 🙏)...'
+                      : 'Type message content (e.g. {{greeting}} {{profilename}} 🙏)...'
+                  }
+                />
+
+                {/* Live WhatsApp Formatted Preview Strip inside Message Box */}
+                {hasWhatsAppFormatting(editingNode.body || '') && (
+                  <div className="px-3 py-2 bg-emerald-50/50 dark:bg-emerald-950/20 border-t border-emerald-200/60 dark:border-emerald-800/50 space-y-0.5">
+                    <span className="text-[9.5px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block">
+                      Live Formatted View
+                    </span>
+                    <div className="text-xs leading-relaxed whitespace-pre-wrap text-neutral-800 dark:text-neutral-200 max-h-28 overflow-y-auto">
+                      {renderWhatsAppText(editingNode.body || '')}
+                    </div>
+                  </div>
+                )}
+
+                <div className="px-2.5 py-1 bg-neutral-50/70 dark:bg-neutral-900/50 border-t border-neutral-200/80 dark:border-neutral-700/80 flex items-center justify-between text-[10px] text-neutral-400">
+                  <span>Use Select Variable to auto-fill Profile Name, Date, Time, etc.</span>
+                  <span className="font-mono">{(editingNode.body || '').length}/1024</span>
+                </div>
+              </div>
             </div>
 
             {/* Interactive Buttons */}

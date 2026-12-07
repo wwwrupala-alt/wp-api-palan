@@ -8,6 +8,11 @@ import {
 } from './metaAccountSyncService.ts';
 import { formatTemplateComponentsForSending } from './templateUtils.ts';
 import {
+  resolveDynamicVariables,
+  resolveVariableValuesMap,
+  needsCampaignVariableContext,
+} from '../lib/dynamicVariables.ts';
+import {
   resolveMetaMediaObject,
   getUploadsWritableDir,
   inMemoryMediaBufferCache,
@@ -1454,7 +1459,53 @@ export async function handleSendMessage(req: Request, res: Response) {
         }
       }
 
-      const formattedComponents = formatTemplateComponentsForSending(template.components, variableValues, resolvedHeaderMedia);
+      let resolvedRecipientName = String(req.body?.recipientName || variableValues?.name || '').trim();
+      const isGenericName = (n: string) => {
+        const lower = n.trim().toLowerCase();
+        if (!lower || lower === 'customer' || lower === 'test customer' || lower === 'unknown' || lower === 'whatsapp user') return true;
+        const d = lower.replace(/[^0-9]/g, '');
+        return d.length >= 8 && (d === cleanPhone || d.slice(-10) === cleanPhone.slice(-10));
+      };
+      if (orgId && cleanPhone && isGenericName(resolvedRecipientName)) {
+        try {
+          const last10 = cleanPhone.slice(-10);
+          const [convSnap, contactSnap] = await Promise.all([
+            getDocs(collection(serverDb, `organizations/${orgId}/conversations`)),
+            getDocs(collection(serverDb, `organizations/${orgId}/contacts`)),
+          ]);
+          convSnap.forEach((d) => {
+            if (!isGenericName(resolvedRecipientName)) return;
+            const c = d.data() as any;
+            const p = String(c.contactId || c.contactPhone || d.id || '').replace(/[^0-9]/g, '');
+            if (p && (p === cleanPhone || (last10.length === 10 && p.slice(-10) === last10))) {
+              const candidate = String(c.contactName || c.profileName || c.name || '').trim();
+              if (!isGenericName(candidate)) resolvedRecipientName = candidate;
+            }
+          });
+          if (isGenericName(resolvedRecipientName)) {
+            contactSnap.forEach((d) => {
+              if (!isGenericName(resolvedRecipientName)) return;
+              const c = d.data() as any;
+              const p = String(c.phone || '').replace(/[^0-9]/g, '');
+              if (p && (p === cleanPhone || (last10.length === 10 && p.slice(-10) === last10))) {
+                const candidate = String(c.name || '').trim();
+                if (!isGenericName(candidate)) resolvedRecipientName = candidate;
+              }
+            });
+          }
+        } catch {}
+      }
+
+      const resolvedSingleVars = resolveVariableValuesMap(variableValues, {
+        profileName: resolvedRecipientName || 'Customer',
+        senderNumber: recipientPhone ? `+${cleanPhone}` : '',
+        businessName: req.body?.businessName || '',
+        businessNumber: req.body?.businessNumber || '',
+        wabaId: req.body?.wabaId || '',
+        campaignName: req.body?.campaignName || template.name || '',
+        templateName: template.name || '',
+      });
+      const formattedComponents = formatTemplateComponentsForSending(template.components, resolvedSingleVars, resolvedHeaderMedia);
       payload = {
         ...payload,
         type: 'template',
@@ -1748,6 +1799,67 @@ export async function executeCampaignDispatchCore(params: {
   }
   const hasCampaignButtonFlowMap = Object.keys(campaignButtonFlowMap).length > 0;
 
+  // Resolve sender WhatsApp account metadata + known WhatsApp Profile Names (from Inbox conversations & CRM contacts) once per campaign
+  let campaignBusinessName = '';
+  let campaignBusinessNumber = '';
+  let campaignWabaId = '';
+  const phoneToProfileNameMap = new Map<string, string>();
+  const isRealHumanName = (rawName: any, phoneDigits?: string): boolean => {
+    const s = String(rawName || '').trim();
+    if (!s) return false;
+    const lower = s.toLowerCase();
+    if (lower === 'customer' || lower === 'test customer' || lower === 'unknown' || lower === 'whatsapp user') {
+      return false;
+    }
+    const onlyDigits = s.replace(/[^0-9]/g, '');
+    if (onlyDigits.length >= 8 && (onlyDigits === phoneDigits || s.replace(/[^0-9+\-\s()]/g, '') === s)) {
+      return false;
+    }
+    return true;
+  };
+  const registerPhoneName = (rawPhone: any, rawName: any, preferExisting = false) => {
+    const digits = String(rawPhone || '').replace(/[^0-9]/g, '');
+    if (!digits || !isRealHumanName(rawName, digits)) return;
+    const cleanName = String(rawName).trim();
+    if (!preferExisting || !phoneToProfileNameMap.has(digits)) {
+      phoneToProfileNameMap.set(digits, cleanName);
+    }
+    if (digits.length >= 10) {
+      const last10 = digits.slice(-10);
+      if (!preferExisting || !phoneToProfileNameMap.has(last10)) {
+        phoneToProfileNameMap.set(last10, cleanName);
+      }
+    }
+  };
+
+  if (organizationId) {
+    try {
+      const [accSnap, convSnap, contactSnap] = await Promise.all([
+        getDocs(collection(serverDb, `organizations/${organizationId}/whatsappAccounts`)),
+        getDocs(collection(serverDb, `organizations/${organizationId}/conversations`)),
+        getDocs(collection(serverDb, `organizations/${organizationId}/contacts`)),
+      ]);
+      accSnap.forEach((docItem) => {
+        const acc = docItem.data() as any;
+        if (acc.phoneNumberId === phoneNumberId || docItem.id === phoneNumberId) {
+          campaignBusinessName = acc.verifiedName || '';
+          campaignBusinessNumber = acc.displayPhoneNumber || '';
+          campaignWabaId = acc.wabaId || '';
+        }
+      });
+      // First register real WhatsApp Profile Names captured from Meta webhooks (conversations)
+      convSnap.forEach((docItem) => {
+        const conv = docItem.data() as any;
+        registerPhoneName(conv.contactId || conv.contactPhone || docItem.id, conv.contactName || conv.profileName || conv.name, false);
+      });
+      // Then fill in any remaining contacts from CRM Contacts collection
+      contactSnap.forEach((docItem) => {
+        const ct = docItem.data() as any;
+        registerPhoneName(ct.phone, ct.name, true);
+      });
+    } catch {}
+  }
+
   // 2. Dispatch messages using Fast & Safe Balanced Batching (~12–15 msg/sec)
   // Safely stays well below Meta's 80 msg/sec default burst limit, with adaptive slowdown on 130429 / HTTP 429
   const MAX_BATCH_SIZE = 15;
@@ -1759,14 +1871,28 @@ export async function executeCampaignDispatchCore(params: {
 
   const dispatchSingleRecipient = async (recipient: any): Promise<{ hitRateLimit: boolean }> => {
     const cleanPhone = (recipient.phone || recipient).replace(/[^0-9]/g, '');
-    const recipientVariables = recipient.variableValues || variableValues || {};
+    const lookedUpName =
+      phoneToProfileNameMap.get(cleanPhone) ||
+      (cleanPhone.length >= 10 ? phoneToProfileNameMap.get(cleanPhone.slice(-10)) : undefined);
+    const customerName = isRealHumanName(recipient.name, cleanPhone)
+      ? String(recipient.name).trim()
+      : lookedUpName || 'Customer';
+    const rawRecipientVariables = recipient.variableValues || variableValues || {};
+    const recipientVariables = resolveVariableValuesMap(rawRecipientVariables, {
+      profileName: customerName,
+      senderNumber: cleanPhone ? `+${cleanPhone}` : '',
+      businessName: campaignBusinessName,
+      businessNumber: campaignBusinessNumber,
+      wabaId: campaignWabaId,
+      campaignName: campaignName || template.name || '',
+      templateName: template.name || '',
+    });
     const formattedComponents = formatTemplateComponentsForSending(
       template.components,
       recipientVariables,
       resolvedHeaderMedia
     );
     const recipientId = recipient.id || `rec_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const customerName = recipient.name || 'Customer';
     const itemIso = new Date().toISOString();
     let hitRateLimit = false;
 
@@ -3926,12 +4052,47 @@ async function processIncomingWhatsAppWebhookPayload(value: any) {
         if (token && phoneNumberId) {
           const sendUrl = `https://graph.facebook.com/v22.0/${phoneNumberId}/messages`;
 
+          // Build Dynamic Variable Context for Chatbot personalization (IST-safe)
+          let resolvedLastTemplateName = '';
+          let resolvedLastCampaignName = '';
+          const stepTextsToCheck = targetSteps.flatMap((s: any) => [s?.body, s?.headerText, s?.footer]);
+          if (needsCampaignVariableContext(stepTextsToCheck)) {
+            try {
+              const pKey = getPhoneIndexKey(cleanPhone);
+              if (pKey) {
+                const lastSnap = await getDoc(doc(serverDb, `organizations/${targetOrgId}/lastCampaignByPhone`, pKey));
+                if (lastSnap.exists()) {
+                  const lastData = lastSnap.data() as any;
+                  resolvedLastTemplateName = lastData.templateName || '';
+                  resolvedLastCampaignName = lastData.campaignName || '';
+                }
+              }
+            } catch {}
+          }
+
+          const botVarContext = {
+            profileName: contactInfo.profile?.name || senderName,
+            senderNumber: `+${cleanPhone}`,
+            wabaId: matchedAccount?.wabaId || '',
+            businessName: matchedAccount?.verifiedName || '',
+            businessNumber: matchedAccount?.displayPhoneNumber || '',
+            userMessage: textBody,
+            flowName: matchedFlow?.name || '',
+            templateName: resolvedLastTemplateName,
+            campaignName: resolvedLastCampaignName,
+            receivedAt: msg.timestamp ? Number(msg.timestamp) * 1000 : Date.now(),
+          };
+
           // Iterate through all connected target steps (supports multiple nodes & multi-media bundles with safe 450ms pacing)
           for (let stepIdx = 0; stepIdx < targetSteps.length; stepIdx++) {
             const targetStep = targetSteps[stepIdx];
             if (stepIdx > 0) {
               await new Promise((r) => setTimeout(r, 450));
             }
+
+            const resolvedStepBody = resolveDynamicVariables(targetStep.body || '', botVarContext).trim();
+            const resolvedStepHeader = resolveDynamicVariables(targetStep.headerText || '', botVarContext).trim();
+            const resolvedStepFooter = resolveDynamicVariables(targetStep.footer || '', botVarContext).trim();
 
             let outPayload: any = {
               messaging_product: 'whatsapp',
@@ -3945,7 +4106,7 @@ async function processIncomingWhatsAppWebhookPayload(value: any) {
               type: 'interactive',
               interactive: {
                 type: 'button',
-                body: { text: targetStep.body?.trim() || 'Please choose an option:' },
+                body: { text: resolvedStepBody || 'Please choose an option:' },
                 action: {
                   buttons: targetStep.buttons.slice(0, 3).map((b: any, idx: number) => ({
                     type: 'reply',
@@ -3957,15 +4118,15 @@ async function processIncomingWhatsAppWebhookPayload(value: any) {
                 },
               },
             };
-            if (targetStep.headerType && targetStep.headerType !== 'none' && targetStep.headerText?.trim()) {
+            if (targetStep.headerType && targetStep.headerType !== 'none' && resolvedStepHeader) {
               outPayload.interactive.header = {
                 type: 'text',
-                text: targetStep.headerText.trim(),
+                text: resolvedStepHeader.slice(0, 60),
               };
             }
-            if (targetStep.footer?.trim()) {
+            if (resolvedStepFooter) {
               outPayload.interactive.footer = {
-                text: targetStep.footer.trim(),
+                text: resolvedStepFooter.slice(0, 60),
               };
             }
           } else if (targetStep.type === 'interactive_list' && targetStep.listSections?.length > 0) {
@@ -3974,7 +4135,7 @@ async function processIncomingWhatsAppWebhookPayload(value: any) {
               type: 'interactive',
               interactive: {
                 type: 'list',
-                body: { text: targetStep.body?.trim() || 'Please select an option:' },
+                body: { text: resolvedStepBody || 'Please select an option:' },
                 action: {
                   button: targetStep.listButtonText?.trim() || 'View Options',
                   sections: targetStep.listSections.map((sec: any) => ({
@@ -3988,15 +4149,15 @@ async function processIncomingWhatsAppWebhookPayload(value: any) {
                 },
               },
             };
-            if (targetStep.headerText?.trim()) {
+            if (resolvedStepHeader) {
               outPayload.interactive.header = {
                 type: 'text',
-                text: targetStep.headerText.trim(),
+                text: resolvedStepHeader.slice(0, 60),
               };
             }
-            if (targetStep.footer?.trim()) {
+            if (resolvedStepFooter) {
               outPayload.interactive.footer = {
-                text: targetStep.footer.trim(),
+                text: resolvedStepFooter.slice(0, 60),
               };
             }
           } else if (targetStep.type === 'media' && targetStep.mediaUrl) {
@@ -4029,8 +4190,8 @@ async function processIncomingWhatsAppWebhookPayload(value: any) {
               mediaPayload.link = targetStep.mediaUrl;
             }
 
-            if (targetStep.body && targetStep.body.trim()) {
-              mediaPayload.caption = targetStep.body.trim();
+            if (resolvedStepBody) {
+              mediaPayload.caption = resolvedStepBody;
             }
             if (mType === 'document') {
               const explicitName = (targetStep.mediaFileName || '').trim();
@@ -4062,7 +4223,7 @@ async function processIncomingWhatsAppWebhookPayload(value: any) {
             outPayload = {
               ...outPayload,
               type: 'text',
-              text: { body: targetStep.body || 'Thank you for reaching out.' },
+              text: { body: resolvedStepBody || 'Thank you for reaching out.' },
             };
           }
 
@@ -4090,10 +4251,10 @@ async function processIncomingWhatsAppWebhookPayload(value: any) {
                 direction: 'outbound',
                 messageType: targetStep.type === 'interactive_button' ? 'interactive' : targetStep.type || 'text',
                 messageStatus: 'sent',
-                body: targetStep.body || 'Chatbot Response',
+                body: resolvedStepBody || 'Chatbot Response',
                 timestamp: botNow,
               };
-              if (targetStep.headerText?.trim()) botMsgData.headerText = targetStep.headerText.trim();
+              if (resolvedStepHeader) botMsgData.headerText = resolvedStepHeader;
               if (targetStep.mediaUrl?.trim()) botMsgData.mediaUrl = targetStep.mediaUrl.trim();
               if (targetStep.mediaFileName?.trim()) botMsgData.mediaFileName = targetStep.mediaFileName.trim();
               if (targetStep.buttons && Array.isArray(targetStep.buttons)) botMsgData.buttons = targetStep.buttons;
@@ -4108,7 +4269,7 @@ async function processIncomingWhatsAppWebhookPayload(value: any) {
                     contactPhone: `+${cleanPhone}`,
                     contactName: senderName,
                     whatsAppAccountId: matchedAccount?.id || phoneNumberId,
-                    lastMessage: targetStep.body || 'Chatbot Response',
+                    lastMessage: resolvedStepBody || 'Chatbot Response',
                     lastMessageAt: botNow,
                     status: 'open',
                   },

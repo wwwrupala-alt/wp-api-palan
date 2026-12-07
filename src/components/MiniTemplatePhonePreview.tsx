@@ -19,6 +19,8 @@ import {
   Mic,
 } from 'lucide-react';
 import type { Template } from '../types/index.ts';
+import { resolveCampaignTemplateParam } from '../lib/dynamicVariables.ts';
+import { renderWhatsAppText } from '../lib/whatsappFormat.tsx';
 
 export interface MiniTemplatePhonePreviewProps {
   template?: Template | null;
@@ -178,6 +180,15 @@ export const MiniTemplatePhonePreview: React.FC<MiniTemplatePhonePreviewProps> =
       activeImageUrl.startsWith('blob:') ||
       activeImageUrl.startsWith('data:'));
 
+  const previewVarCtx = React.useMemo(
+    () => ({
+      profileName: recipientName || 'Customer',
+      businessName: safeBusinessName,
+      templateName: safeTemplate?.name || '',
+    }),
+    [recipientName, safeBusinessName, safeTemplate?.name]
+  );
+
   // Substitute {{1}}, {{2}} in header text
   const getSubstitutedHeaderText = () => {
     let text = headerComp?.text || (safeTemplate as any)?.headerText || 'Important Update';
@@ -188,7 +199,7 @@ export const MiniTemplatePhonePreview: React.FC<MiniTemplatePhonePreviewProps> =
           customVariables[p1] ||
           customVariables[`{{${p1}}}`];
         if (val !== undefined && val !== null && String(val).trim() !== '') {
-          return String(val);
+          return resolveCampaignTemplateParam(String(val), previewVarCtx);
         }
         return match;
       });
@@ -211,7 +222,7 @@ export const MiniTemplatePhonePreview: React.FC<MiniTemplatePhonePreviewProps> =
         customVariables[`{{${p1}}}`] ||
         customVariables[String(parseInt(p1, 10))];
       if (val !== undefined && val !== null && String(val).trim() !== '') {
-        return String(val);
+        return resolveCampaignTemplateParam(String(val), previewVarCtx);
       }
     }
 
@@ -245,11 +256,12 @@ export const MiniTemplatePhonePreview: React.FC<MiniTemplatePhonePreviewProps> =
     const defaultSamples = ['Valued Customer', 'ORD-9842', 'Tomorrow', 'Track Order', 'Special Offer'];
 
     if (!highlightVariables) {
-      // Plain text replacement
-      return rawText.replace(/\{\{(\d+)\}\}/g, (match, p1) => {
+      // Plain text replacement with WhatsApp template formatting
+      const substituted = rawText.replace(/\{\{(\d+)\}\}/g, (match, p1) => {
         const idx = parseInt(p1, 10) - 1;
         return getVariableValue(p1, idx, sampleList, defaultSamples);
       });
+      return renderWhatsAppText(substituted);
     }
 
     // With variable highlights: split by regex and render spans
@@ -264,13 +276,13 @@ export const MiniTemplatePhonePreview: React.FC<MiniTemplatePhonePreviewProps> =
           <span
             key={pIdx}
             title={`Variable {{${p1}}}: "${val}"`}
-            className="inline-block px-1 py-0.2 rounded bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 font-semibold border border-emerald-300/60 dark:border-emerald-700/60 mx-0.5 transition-colors"
+            className="inline-block px-1 py-0.2 rounded bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 font-medium border border-emerald-300/60 dark:border-emerald-700/60 mx-0.5 transition-colors"
           >
             {val}
           </span>
         );
       }
-      return <span key={pIdx}>{part}</span>;
+      return <span key={pIdx}>{renderWhatsAppText(part)}</span>;
     });
   };
 

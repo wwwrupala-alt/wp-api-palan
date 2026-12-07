@@ -29,10 +29,25 @@ import {
   Clock,
   Calendar,
   Bot,
+  Bold,
+  Italic,
+  Strikethrough,
+  Code,
+  Smile,
 } from 'lucide-react';
 import type { Campaign, Template, Contact, ContactGroup, WhatsAppAccount, BotFlow } from '../types/index.ts';
 import { useToast } from '../context/ToastContext.tsx';
 import { createCampaign, launchCampaign, uploadMediaFile, syncTemplatesFromMeta, sendScheduledCampaignNowApi, subscribeBotFlows } from '../lib/services.ts';
+import { CAMPAIGN_DYNAMIC_VARIABLES, resolveCampaignTemplateParam } from '../lib/dynamicVariables.ts';
+import {
+  renderWhatsAppText,
+  WHATSAPP_QUICK_EMOJIS,
+} from '../lib/whatsappFormat.tsx';
+import {
+  convertMarkdownToUnicodeStyles,
+  toggleUnicodeStyleOnSelection,
+  type UnicodeStyleKey,
+} from '../lib/unicodeStyle.ts';
 
 interface CreateCampaignModalProps {
   isOpen: boolean;
@@ -146,6 +161,10 @@ export const CreateCampaignModal: React.FC<CreateCampaignModalProps> = ({
 
   // Dynamic variables & media
   const [templateVariables, setTemplateVariables] = useState<Record<string, string>>({});
+  const [activeVariableKey, setActiveVariableKey] = useState<string>('');
+  const [showVarEmojiPicker, setShowVarEmojiPicker] = useState(false);
+  const varInputRefs = React.useRef<Record<string, HTMLInputElement | null>>({});
+  const varSelectionRef = React.useRef<Record<string, { start: number; end: number }>>({});
   const [campaignMediaUrl, setCampaignMediaUrl] = useState('');
   const [campaignMediaPreviewUrl, setCampaignMediaPreviewUrl] = useState('');
 
@@ -249,9 +268,9 @@ export const CreateCampaignModal: React.FC<CreateCampaignModalProps> = ({
       if (initialCloneCampaign.variableValues) {
         Object.entries(initialCloneCampaign.variableValues).forEach(([k, v]) => {
           if (k.startsWith('body_')) {
-            clonedVars[k.replace('body_', '')] = String(v);
+            clonedVars[k.replace('body_', '')] = convertMarkdownToUnicodeStyles(String(v));
           } else if (/^\d+$/.test(k)) {
-            clonedVars[k] = String(v);
+            clonedVars[k] = convertMarkdownToUnicodeStyles(String(v));
           } else if (k.startsWith('qr_payload_') && String(v).startsWith('WABAFLOW:')) {
             const idx = Number(k.replace('qr_payload_', ''));
             if (Number.isInteger(idx) && idx >= 0) {
@@ -607,6 +626,19 @@ export const CreateCampaignModal: React.FC<CreateCampaignModalProps> = ({
 
   const hasHeaderMedia = ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(String(headerComponent?.format || '').toUpperCase());
 
+  // Quick lookup map from CRM contacts so pasted numbers automatically resolve {{profilename}}
+  const contactNameByDigits = useMemo(() => {
+    const map = new Map<string, string>();
+    contacts.forEach((c) => {
+      const digits = String(c.phone || '').replace(/[^0-9]/g, '');
+      const cleanName = String(c.name || '').trim();
+      if (!digits || !cleanName || cleanName.replace(/[^0-9]/g, '') === digits) return;
+      map.set(digits, cleanName);
+      if (digits.length >= 10) map.set(digits.slice(-10), cleanName);
+    });
+    return map;
+  }, [contacts]);
+
   // Parse manual numbers
   const parsedManualRecipients = useMemo(() => {
     if (!manualNumbersText.trim()) return [];
@@ -634,14 +666,19 @@ export const CreateCampaignModal: React.FC<CreateCampaignModalProps> = ({
 
       if (digits.length >= 10 && digits.length <= 15 && !seen.has(digits)) {
         seen.add(digits);
+        const matchedContactName =
+          name ||
+          contactNameByDigits.get(digits) ||
+          contactNameByDigits.get(digits.slice(-10)) ||
+          undefined;
         valid.push({
           phone: `+${digits}`,
-          name: name || undefined,
+          name: matchedContactName,
         });
       }
     }
     return valid;
-  }, [manualNumbersText, defaultCountryCode]);
+  }, [manualNumbersText, defaultCountryCode, contactNameByDigits]);
 
   // Group contacts recipients
   const groupRecipients = useMemo(() => {
@@ -681,16 +718,88 @@ export const CreateCampaignModal: React.FC<CreateCampaignModalProps> = ({
     return list;
   }, [audienceMode, groupRecipients, parsedManualRecipients]);
 
-  // Dynamic preview text with user variable replacements
+  const effectiveActiveVarKey =
+    activeVariableKey && requiredVariables.includes(activeVariableKey)
+      ? activeVariableKey
+      : requiredVariables[0] || '';
+
+  const previewSampleCtx = useMemo(
+    () => ({
+      profileName: totalTargetRecipients[0]?.name || 'Rajesh Patel',
+      senderNumber: totalTargetRecipients[0]?.phone || '+91 9876543210',
+      businessName: currentAccount?.verifiedName || 'Your Business',
+      businessNumber: currentAccount?.displayPhoneNumber || '',
+      wabaId: currentAccount?.wabaId || '',
+      campaignName: campName.trim() || selectedTemplate?.name || 'Broadcast',
+      templateName: selectedTemplate?.name || '',
+    }),
+    [totalTargetRecipients, currentAccount, campName, selectedTemplate]
+  );
+
+  // Dynamic preview text with user variable + live dynamic token replacements (exact match to Meta dispatch!)
   const previewBodyText = useMemo(() => {
     if (!bodyText) return 'Select an approved template from the left to view real-time WhatsApp message preview.';
     let preview = bodyText;
     requiredVariables.forEach((v) => {
-      const val = templateVariables[v] || (v === '1' ? 'John Doe' : `[Value {{${v}}}]`);
-      preview = preview.replace(new RegExp(`\\{\\{${v}\\}\\}`, 'g'), val);
+      const rawVal = templateVariables[v] || (v === '1' ? previewSampleCtx.profileName : `[Value {{${v}}}]`);
+      const resolvedVal = resolveCampaignTemplateParam(rawVal, previewSampleCtx);
+      preview = preview.replace(new RegExp(`\\{\\{${v}\\}\\}`, 'g'), resolvedVal);
     });
     return preview;
-  }, [bodyText, requiredVariables, templateVariables]);
+  }, [bodyText, requiredVariables, templateVariables, previewSampleCtx]);
+
+  const handleFormatActiveVariable = (styleKey: UnicodeStyleKey) => {
+    const targetKey = effectiveActiveVarKey;
+    if (!targetKey) return;
+    const cur = templateVariables[targetKey] || '';
+    const el = varInputRefs.current[targetKey];
+    const saved = varSelectionRef.current[targetKey];
+    const start = el && document.activeElement === el
+      ? (el.selectionStart ?? cur.length)
+      : (saved?.start ?? cur.length);
+    const end = el && document.activeElement === el
+      ? (el.selectionEnd ?? cur.length)
+      : (saved?.end ?? cur.length);
+
+    const { nextValue, selStart, selEnd } = toggleUnicodeStyleOnSelection(cur, start, end, styleKey, {
+      wrapWholeIfCollapsed: true,
+    });
+    setTemplateVariables((prev) => ({ ...prev, [targetKey]: nextValue }));
+    varSelectionRef.current[targetKey] = { start: selStart, end: selEnd };
+    requestAnimationFrame(() => {
+      const targetEl = varInputRefs.current[targetKey];
+      if (targetEl) {
+        targetEl.focus();
+        targetEl.setSelectionRange(selStart, selEnd);
+      }
+    });
+  };
+
+  const handleInsertIntoActiveVariable = (textToInsert: string) => {
+    const targetKey = effectiveActiveVarKey;
+    if (!targetKey || !textToInsert) return;
+    const cur = templateVariables[targetKey] || '';
+    const el = varInputRefs.current[targetKey];
+    const saved = varSelectionRef.current[targetKey];
+    const start = el && document.activeElement === el
+      ? (el.selectionStart ?? cur.length)
+      : (saved?.start ?? cur.length);
+    const end = el && document.activeElement === el
+      ? (el.selectionEnd ?? cur.length)
+      : (saved?.end ?? cur.length);
+
+    const nextValue = `${cur.slice(0, start)}${textToInsert}${cur.slice(end)}`;
+    const nextCaret = start + textToInsert.length;
+    setTemplateVariables((prev) => ({ ...prev, [targetKey]: nextValue }));
+    varSelectionRef.current[targetKey] = { start: nextCaret, end: nextCaret };
+    requestAnimationFrame(() => {
+      const targetEl = varInputRefs.current[targetKey];
+      if (targetEl) {
+        targetEl.focus();
+        targetEl.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  };
 
   if (!isOpen) return null;
 
@@ -789,15 +898,28 @@ export const CreateCampaignModal: React.FC<CreateCampaignModalProps> = ({
         }
       });
 
+      const cleanTestDigits = testPhone.replace(/[^0-9]/g, '');
+      const matchedTestName =
+        contactNameByDigits.get(cleanTestDigits) ||
+        (cleanTestDigits.length >= 10 ? contactNameByDigits.get(cleanTestDigits.slice(-10)) : undefined) ||
+        '';
+
       const res = await fetch('/api/meta/send-message', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...(organizationId ? { 'x-organization-id': organizationId } : {}),
           ...(currentAccount.customToken ? { 'x-meta-token': currentAccount.customToken } : {}),
         },
         body: JSON.stringify({
+          organizationId,
           phoneNumberId: currentAccount.phoneNumberId,
           recipientPhone: testPhone.trim(),
+          recipientName: matchedTestName,
+          businessName: currentAccount.verifiedName || '',
+          businessNumber: currentAccount.displayPhoneNumber || '',
+          wabaId: currentAccount.wabaId || '',
+          campaignName: campName.trim() || selectedTemplate.name,
           type: 'template',
           customToken: currentAccount.customToken,
           variableValues: variablePayload,
@@ -1644,47 +1766,184 @@ export const CreateCampaignModal: React.FC<CreateCampaignModalProps> = ({
                 </div>
               )}
 
-              {/* Dynamic Variables Inputs */}
+              {/* Dynamic Variables Inputs with Unified Top Formatting + Emoji + Variable Toolbar */}
               {requiredVariables.length > 0 && (
                 <div className="p-3.5 rounded-2xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-800/40 space-y-2.5 animate-fadeIn">
-                  <div className="flex items-center justify-between text-xs text-emerald-800 dark:text-emerald-300 font-semibold">
-                    <span className="flex items-center space-x-1">
+                  <div className="flex items-center justify-between flex-wrap gap-1.5 text-xs text-emerald-800 dark:text-emerald-300 font-semibold">
+                    <span className="flex items-center space-x-1.5">
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>Template Variable Inputs</span>
                     </span>
-                    <span className="text-[11px] font-normal text-neutral-500">
-                      <code>{`{{1}}`}</code> is auto-personalized to contact name
-                    </span>
+                    {effectiveActiveVarKey && (
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                        Active Box: {`{{${effectiveActiveVarKey}}}`}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Single Shared Top Toolbar: Bold, Italic, Strike, Code, Emoji + Single + Variable Dropdown */}
+                  <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-white dark:bg-neutral-900 overflow-hidden shadow-2xs">
+                    <div className="px-2 py-1.5 flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex items-center space-x-0.5">
+                        {([
+                          { icon: Bold, styleKey: 'bold' as UnicodeStyleKey, title: 'Bold (No * symbols — works in WhatsApp Templates!)' },
+                          { icon: Italic, styleKey: 'italic' as UnicodeStyleKey, title: 'Italic (No _ symbols — works in WhatsApp Templates!)' },
+                          { icon: Strikethrough, styleKey: 'strike' as UnicodeStyleKey, title: 'Strikethrough (No ~ symbols — works in WhatsApp Templates!)' },
+                          { icon: Code, styleKey: 'mono' as UnicodeStyleKey, title: 'Monospace (No ` symbols — works in WhatsApp Templates!)' },
+                        ]).map(({ icon: IconComp, styleKey, title }) => (
+                          <button
+                            key={styleKey}
+                            type="button"
+                            title={title}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => handleFormatActiveVariable(styleKey)}
+                            className="p-1.5 rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-emerald-50 dark:hover:bg-neutral-800 hover:text-emerald-700 dark:hover:text-emerald-300 cursor-pointer transition-colors"
+                          >
+                            <IconComp className="w-3.5 h-3.5" />
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          title="Insert Emoji into Active Variable Box"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => setShowVarEmojiPicker((prev) => !prev)}
+                          className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                            showVarEmojiPicker
+                              ? 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300'
+                              : 'text-neutral-600 dark:text-neutral-300 hover:bg-emerald-50 dark:hover:bg-neutral-800 hover:text-emerald-700 dark:hover:text-emerald-300'
+                          }`}
+                        >
+                          <Smile className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <select
+                        aria-label={`Insert dynamic variable into {{${effectiveActiveVarKey}}}`}
+                        value=""
+                        onChange={(e) => {
+                          const token = e.target.value;
+                          if (!token) return;
+                          handleInsertIntoActiveVariable(token);
+                        }}
+                        className="max-w-[175px] px-2.5 py-1 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50/60 dark:bg-neutral-800 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 cursor-pointer focus:outline-hidden focus:ring-1 focus:ring-emerald-500"
+                      >
+                        <option value="">+ Select Variable</option>
+                        {CAMPAIGN_DYNAMIC_VARIABLES.map((dv) => (
+                          <option key={dv.key} value={dv.token}>
+                            {dv.key} ({dv.label})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {showVarEmojiPicker && (
+                      <div className="px-2 py-1.5 bg-neutral-50 dark:bg-neutral-900/90 border-t border-emerald-200/70 dark:border-emerald-800/50 flex flex-wrap gap-1">
+                        {WHATSAPP_QUICK_EMOJIS.map((em) => (
+                          <button
+                            key={em}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              handleInsertIntoActiveVariable(em);
+                              setShowVarEmojiPicker(false);
+                            }}
+                            className="w-6 h-6 rounded hover:bg-emerald-100 dark:hover:bg-neutral-700 flex items-center justify-center text-sm cursor-pointer"
+                          >
+                            {em}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {requiredVariables.map((v) => (
-                      <div key={v} className="space-y-1">
-                        <label className="text-[11px] font-medium text-neutral-700 dark:text-neutral-300 flex items-center justify-between">
-                          <span>Variable {`{{${v}}}`}</span>
-                          <span className="text-[10px] text-neutral-400">
-                            {v === '1' ? 'Fallback Name' : `Custom ${v}`}
-                          </span>
-                        </label>
-                        <input
-                          type="text"
-                          placeholder={
-                            v === '1'
-                              ? 'e.g. Customer Name'
-                              : v === '2'
-                              ? 'e.g. Flat 30% OFF'
-                              : v === '3'
-                              ? 'e.g. ORD-10924'
-                              : `Value for {{${v}}}`
-                          }
-                          value={templateVariables[v] || ''}
-                          onChange={(e) =>
-                            setTemplateVariables({ ...templateVariables, [v]: e.target.value })
-                          }
-                          className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-xs text-neutral-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
-                        />
-                      </div>
-                    ))}
+                    {requiredVariables.map((v) => {
+                      const val = templateVariables[v] || '';
+                      const isActive = effectiveActiveVarKey === v;
+                      const showLiveStrip = /\{\{[^}]+\}\}/.test(val) || /[*_~`]/.test(val);
+                      const resolvedForStrip = showLiveStrip ? resolveCampaignTemplateParam(val, previewSampleCtx) : '';
+
+                      return (
+                        <div key={v} className="space-y-1">
+                          <label className="text-[11px] font-medium text-neutral-700 dark:text-neutral-300 flex items-center justify-between">
+                            <span>Variable {`{{${v}}}`}</span>
+                            {isActive && (
+                              <span className="text-[9.5px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                Selected
+                              </span>
+                            )}
+                          </label>
+                          <div
+                            className={`rounded-xl border bg-white dark:bg-neutral-900 overflow-hidden transition-all ${
+                              isActive
+                                ? 'border-emerald-500 ring-2 ring-emerald-500/20'
+                                : 'border-neutral-300 dark:border-neutral-600'
+                            }`}
+                          >
+                            <input
+                              ref={(el) => {
+                                varInputRefs.current[v] = el;
+                              }}
+                              type="text"
+                              placeholder={
+                                v === '1'
+                                  ? 'e.g. {{profilename}} or Customer Name'
+                                  : v === '2'
+                                  ? 'e.g. {{current_date}} or Flat 30% OFF'
+                                  : v === '3'
+                                  ? 'e.g. {{greeting}} or ORD-10924'
+                                  : `Value or {{variable}} for {{${v}}}`
+                              }
+                              value={val}
+                              onFocus={(e) => {
+                                setActiveVariableKey(v);
+                                varSelectionRef.current[v] = {
+                                  start: e.currentTarget.selectionStart ?? val.length,
+                                  end: e.currentTarget.selectionEnd ?? val.length,
+                                };
+                              }}
+                              onClick={(e) => {
+                                setActiveVariableKey(v);
+                                varSelectionRef.current[v] = {
+                                  start: e.currentTarget.selectionStart ?? val.length,
+                                  end: e.currentTarget.selectionEnd ?? val.length,
+                                };
+                              }}
+                              onKeyUp={(e) => {
+                                varSelectionRef.current[v] = {
+                                  start: e.currentTarget.selectionStart ?? val.length,
+                                  end: e.currentTarget.selectionEnd ?? val.length,
+                                };
+                              }}
+                              onSelect={(e) => {
+                                varSelectionRef.current[v] = {
+                                  start: e.currentTarget.selectionStart ?? val.length,
+                                  end: e.currentTarget.selectionEnd ?? val.length,
+                                };
+                              }}
+                              onChange={(e) => {
+                                const nextVal = e.target.value;
+                                setActiveVariableKey(v);
+                                setTemplateVariables({ ...templateVariables, [v]: nextVal });
+                                varSelectionRef.current[v] = {
+                                  start: e.target.selectionStart ?? nextVal.length,
+                                  end: e.target.selectionEnd ?? nextVal.length,
+                                };
+                              }}
+                              className="w-full px-3 py-1.5 bg-transparent text-xs text-neutral-900 dark:text-white focus:outline-hidden"
+                            />
+                            {showLiveStrip && (
+                              <div className="px-3 py-1 bg-neutral-50/90 dark:bg-neutral-800/70 border-t border-neutral-200/70 dark:border-neutral-700/70 text-[11px] text-neutral-700 dark:text-neutral-200 truncate">
+                                <span className="text-[9.5px] font-semibold uppercase tracking-wide text-emerald-600 dark:text-emerald-400 mr-1.5">
+                                  Live:
+                                </span>
+                                {resolvedForStrip}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -2279,7 +2538,7 @@ Rahul: 919974428034
                           )}
                           {headerComponent.format === 'TEXT' && (
                             <p className="font-bold text-[11px] p-1 text-neutral-900 dark:text-white">
-                              {headerComponent.text}
+                              {renderWhatsAppText(headerComponent.text)}
                             </p>
                           )}
                         </div>
@@ -2287,13 +2546,13 @@ Rahul: 919974428034
 
                       {/* Body Message */}
                       <p className="text-[11px] leading-relaxed whitespace-pre-wrap text-neutral-800 dark:text-neutral-200">
-                        {previewBodyText}
+                        {renderWhatsAppText(previewBodyText)}
                       </p>
 
                       {/* Footer */}
                       {footerComponent?.text && (
                         <p className="text-[9px] text-neutral-400 border-t border-neutral-100 dark:border-neutral-800 pt-1">
-                          {footerComponent.text}
+                          {renderWhatsAppText(footerComponent.text)}
                         </p>
                       )}
 

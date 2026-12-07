@@ -20,6 +20,8 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import type { BotFlow, BotStep } from '../types/index.ts';
+import { resolveDynamicVariables } from '../lib/dynamicVariables.ts';
+import { renderWhatsAppText } from '../lib/whatsappFormat.tsx';
 
 interface BotFlowSimulatorProps {
   flow: BotFlow;
@@ -87,23 +89,37 @@ export const BotFlowSimulator: React.FC<BotFlowSimulatorProps> = ({
     return result;
   };
 
-  const mapStepsToChatMsgs = (stepsToRender: BotStep[]): ChatMessage[] => {
+  const mapStepsToChatMsgs = (stepsToRender: BotStep[], lastUserMsg?: string): ChatMessage[] => {
     const out: ChatMessage[] = [];
     const nowLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const simVarCtx = {
+      profileName: 'Rajesh Patel',
+      senderNumber: '+91 9876543210',
+      wabaId: '1049283746501',
+      businessName,
+      businessNumber: displayPhoneNumber || '+91 9099268044',
+      userMessage: lastUserMsg || flow.keywords?.[0] || flow.name || 'CATALOGUE',
+      flowName: flow.name || 'Chatbot Flow',
+      templateName: 'catalogue_promo',
+      campaignName: 'Tiles Broadcast',
+    };
+
     stepsToRender.forEach((step, idx) => {
       if (step.type === 'multi_media' && Array.isArray(step.mediaItems) && step.mediaItems.length > 0) {
         step.mediaItems
           .filter((it) => it && it.mediaUrl)
           .slice(0, 10)
           .forEach((it, mIdx) => {
+            const rawCaption = it.caption || (mIdx === 0 ? step.body : '') || '';
+            const resolvedCaption = resolveDynamicVariables(rawCaption, simVarCtx);
             out.push({
               id: `sim_${Date.now()}_${idx}_${mIdx}_${it.id}`,
               sender: 'bot',
               type: 'media',
-              body: it.caption || (mIdx === 0 ? step.body : '') || '',
+              body: resolvedCaption,
               mediaType: it.mediaType || 'document',
               mediaUrl: it.mediaUrl,
-              mediaCaption: it.caption,
+              mediaCaption: resolvedCaption,
               mediaFileName: it.mediaFileName || 'Catalog.pdf',
               timestamp: nowLabel,
             });
@@ -113,17 +129,17 @@ export const BotFlowSimulator: React.FC<BotFlowSimulatorProps> = ({
           id: `sim_${Date.now()}_${idx}_${step.id}`,
           sender: 'bot',
           type: step.type === 'multi_media' ? 'media' : step.type,
-          body: step.body,
+          body: resolveDynamicVariables(step.body, simVarCtx),
           headerType: step.headerType,
-          headerText: step.headerText,
+          headerText: step.headerText ? resolveDynamicVariables(step.headerText, simVarCtx) : undefined,
           headerMediaUrl: step.headerMediaUrl,
-          footer: step.footer,
+          footer: step.footer ? resolveDynamicVariables(step.footer, simVarCtx) : undefined,
           buttons: step.buttons,
           listButtonText: step.listButtonText,
           listSections: step.listSections,
           mediaType: step.mediaType,
           mediaUrl: step.mediaUrl,
-          mediaCaption: step.mediaCaption,
+          mediaCaption: step.mediaCaption ? resolveDynamicVariables(step.mediaCaption, simVarCtx) : undefined,
           mediaFileName: step.mediaFileName,
           timestamp: nowLabel,
         });
@@ -401,7 +417,7 @@ export const BotFlowSimulator: React.FC<BotFlowSimulatorProps> = ({
                 {/* Step Body Preview */}
                 {step.body && (
                   <p className="text-[11px] text-neutral-600 dark:text-neutral-300 line-clamp-2 bg-neutral-50 dark:bg-neutral-800/40 p-2 rounded-xl border border-neutral-100 dark:border-neutral-800 font-sans">
-                    {step.body}
+                    {renderWhatsAppText(step.body)}
                   </p>
                 )}
 
@@ -511,7 +527,7 @@ export const BotFlowSimulator: React.FC<BotFlowSimulatorProps> = ({
                       {/* Header: Text or Media */}
                       {msg.headerType === 'text' && msg.headerText && (
                         <div className="px-3 pt-2.5 font-bold text-xs text-neutral-900 dark:text-white">
-                          {msg.headerText}
+                          {renderWhatsAppText(msg.headerText)}
                         </div>
                       )}
 
@@ -559,14 +575,14 @@ export const BotFlowSimulator: React.FC<BotFlowSimulatorProps> = ({
                       {/* Body Text */}
                       {msg.body && (
                         <div className="px-3 py-2 text-xs leading-relaxed whitespace-pre-line text-neutral-800 dark:text-neutral-200">
-                          {msg.body}
+                          {renderWhatsAppText(msg.body)}
                         </div>
                       )}
 
                       {/* Footer Text */}
                       {msg.footer && (
                         <div className="px-3 pb-1 text-[10px] text-neutral-400 dark:text-neutral-500 italic">
-                          {msg.footer}
+                          {renderWhatsAppText(msg.footer)}
                         </div>
                       )}
 
