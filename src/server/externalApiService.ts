@@ -824,7 +824,7 @@ export async function handleExternalWhatsAppSend(req: Request, res: Response) {
 
     const effectiveConfig = await getEffectiveMetaConfig(organizationId);
     const globalConfig = getMetaConfig();
-    const graphVersion = effectiveConfig.graphVersion || globalConfig.graphVersion || 'v22.0';
+    const graphVersion = effectiveConfig.graphVersion || globalConfig.graphVersion || 'v24.0';
 
     const targetPhoneNumberId = targetAccount?.phoneNumberId || targetAccount?.id || '';
     const token =

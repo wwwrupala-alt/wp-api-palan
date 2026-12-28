@@ -252,6 +252,7 @@ export const MasterAdminPage: React.FC = () => {
   const [editMaxUsers, setEditMaxUsers] = useState(10);
   const [editPlanName, setEditPlanName] = useState('');
   const [editStatus, setEditStatus] = useState<string>('active');
+  const [editDisplayName, setEditDisplayName] = useState('');
   const [editBusinessName, setEditBusinessName] = useState('');
   const [editAdminLogoUrl, setEditAdminLogoUrl] = useState('');
   const [editAdminContactPhone, setEditAdminContactPhone] = useState('');
@@ -580,7 +581,7 @@ export const MasterAdminPage: React.FC = () => {
     setEditingAdmin(adm);
     setValidityMode('adjust_days');
     setAdjustType('add');
-    setEditDaysToAdd(30);
+    setEditDaysToAdd(0);
 
     const currentExpiry = adm.subscription?.expiresAt;
     const currentDaysLeft = currentExpiry
@@ -611,6 +612,7 @@ export const MasterAdminPage: React.FC = () => {
     setEditCanAccessWallet(adm.canAccessWallet !== false);
     setEditCanAccessCrmLeads(adm.canAccessCrmLeads !== false);
     setEditCanAccessVoiceAiApi(adm.canAccessVoiceAiApi === true);
+    setEditDisplayName(adm.displayName || '');
     setEditBusinessName(adm.businessName || '');
     setEditAdminLogoUrl(adm.logoUrl || adm.customLogoUrl || '');
     setEditAdminContactPhone(adm.contactPhone || adm.phone || '');
@@ -658,11 +660,12 @@ export const MasterAdminPage: React.FC = () => {
       const payload: any = {
         status: editStatus,
         planName: editPlanName,
-        businessName: editBusinessName.trim(),
+        displayName: editDisplayName.trim() || editingAdmin.displayName,
+        businessName: editBusinessName.trim() || editCustomBrandName.trim(),
         logoUrl: editAdminLogoUrl,
         contactPhone: editAdminContactPhone.trim(),
         customDomain: editCustomDomain.trim().toLowerCase(),
-        customBrandName: editCustomBrandName.trim() || editBusinessName.trim() || editingAdmin.displayName,
+        customBrandName: editCustomBrandName.trim() || editBusinessName.trim() || editDisplayName.trim() || editingAdmin.displayName,
         customLogoUrl: editAdminLogoUrl,
         supportPhone: editAdminContactPhone.trim(),
         supportEmail: editSupportEmail.trim(),
@@ -701,15 +704,17 @@ export const MasterAdminPage: React.FC = () => {
       }
 
       const actionText =
-        validityMode === 'adjust_days' && adjustType === 'reduce'
+        validityMode === 'adjust_days' && Number(editDaysToAdd) > 0 && adjustType === 'reduce'
           ? `validity reduced by ${Math.abs(Number(editDaysToAdd))} days`
           : validityMode === 'pick_date'
           ? `expiry date updated to ${customDateInput}`
           : validityMode === 'set_exact_days'
           ? `validity set to ${directDaysInput} days`
-          : 'validity extended and plan updated';
+          : validityMode === 'adjust_days' && Number(editDaysToAdd) > 0
+          ? `validity extended by ${Math.abs(Number(editDaysToAdd))} days`
+          : 'details updated';
 
-      toast.showSuccess('Admin Updated', `${editingAdmin.displayName}: ${actionText}.`);
+      toast.showSuccess('Admin Updated', `${editDisplayName.trim() || editingAdmin.displayName}: ${actionText}.`);
       setEditingAdmin(null);
       await loadMasterData();
     } catch (err: any) {
@@ -1405,9 +1410,12 @@ export const MasterAdminPage: React.FC = () => {
                               <div className="truncate">
                                 <p className="font-bold text-neutral-900 dark:text-white flex items-center space-x-1.5 truncate">
                                   <span className="truncate">{adm.displayName}</span>
-                                  {adm.businessName && (
-                                    <span className="text-[10px] text-neutral-400 font-normal">({adm.businessName})</span>
-                                  )}
+                                  {(adm.businessName || adm.customBrandName) &&
+                                    (adm.businessName || adm.customBrandName) !== adm.displayName && (
+                                      <span className="text-[10px] text-neutral-400 font-normal truncate">
+                                        ({adm.businessName || adm.customBrandName})
+                                      </span>
+                                    )}
                                 </p>
                                 <p className="text-[10px] font-mono text-neutral-400 truncate">Org: {adm.organizationId}</p>
                                 {adm.customDomain ? (
@@ -2728,6 +2736,23 @@ export const MasterAdminPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSaveEditAdmin} className="space-y-3.5 text-xs">
+              <div>
+                <label className="font-semibold text-neutral-700 dark:text-neutral-300 mb-1 block">
+                  Admin / Workspace Name <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. WABACLOUD"
+                  value={editDisplayName}
+                  onChange={(e) => setEditDisplayName(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white font-semibold"
+                />
+                <p className="text-[10px] text-neutral-400 mt-0.5">
+                  Yeh naam bahar table list me dikhega.
+                </p>
+              </div>
+
               <div>
                 <label className="font-semibold text-neutral-700 dark:text-neutral-300 mb-1 block">
                   Account Status

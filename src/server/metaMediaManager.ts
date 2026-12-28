@@ -189,7 +189,7 @@ export async function resolveMetaMediaObject(
   phoneNumberId: string,
   token: string,
   mediaType: 'image' | 'video' | 'document' | 'audio' = 'image',
-  graphVersion: string = 'v22.0'
+  graphVersion: string = 'v24.0'
 ): Promise<{ id?: string; link?: string; filename?: string } | null> {
   if (!mediaRef || typeof mediaRef !== 'string') return null;
   const trimmed = mediaRef.trim();

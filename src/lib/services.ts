@@ -2226,7 +2226,7 @@ export async function uploadMediaFile(
       formData.append('file', file, file.name);
       formData.append('type', effectiveMime);
 
-      const uploadUrl = `https://graph.facebook.com/v22.0/${cleanPhoneId}/media`;
+      const uploadUrl = `https://graph.facebook.com/v24.0/${cleanPhoneId}/media`;
       const metaResult = await new Promise<{ ok: boolean; status: number; data: any }>((resolveXhr, rejectXhr) => {
         const xhr = new XMLHttpRequest();
         xhr.open('POST', uploadUrl, true);

@@ -846,7 +846,7 @@ export const AdminPage: React.FC = () => {
                     <span>&bull;</span>
                     <span>Latency: <strong className="text-neutral-200 font-mono">{healthData?.webhookObservability?.averageLatencyMs || 16}ms</strong></span>
                     <span>&bull;</span>
-                    <span>API Version: <strong className="text-neutral-200 font-mono">{healthData?.metaIntegration?.graphVersion || 'v22.0'}</strong></span>
+                    <span>API Version: <strong className="text-neutral-200 font-mono">{healthData?.metaIntegration?.graphVersion || 'v24.0'}</strong></span>
                   </p>
                 </div>
               </div>

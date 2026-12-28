@@ -45,6 +45,7 @@ interface WhatsAppAccountsContextType {
     isCoexistence?: boolean;
     featureType?: string;
     sessionInfoVersion?: '4' | '3' | '2';
+    esVersion?: 'v4' | 'v3';
     migrationMode?: boolean;
   }) => Promise<void>;
   checkWabaMigration: (params: {
@@ -262,7 +263,7 @@ export const WhatsAppAccountsProvider: React.FC<{ children: React.ReactNode }> =
         systemTokenSet: Boolean(organization.metaAppConfig.systemUserToken || organization.metaAppConfig.systemToken),
         webhookUrl: metaStatus?.webhookUrl || `${typeof window !== 'undefined' ? window.location.origin : ''}/api/meta/webhook`,
         webhookVerifyToken: organization.metaAppConfig.verifyToken || metaStatus?.webhookVerifyToken || 'cloudwaba_verify_token_secure',
-        graphVersion: organization.metaAppConfig.graphVersion || metaStatus?.graphVersion || 'v22.0',
+        graphVersion: organization.metaAppConfig.graphVersion || metaStatus?.graphVersion || 'v24.0',
         isCustomTenantApp: true,
         organizationId: organization.id,
       };
@@ -424,7 +425,7 @@ export const WhatsAppAccountsProvider: React.FC<{ children: React.ReactNode }> =
       computedMetaStatus?.graphVersion ||
       organization?.metaAppConfig?.graphVersion ||
       metaStatus?.graphVersion ||
-      'v22.0';
+      'v24.0';
     try {
       window.FB.init({
         appId: resolvedAppId,
@@ -463,6 +464,7 @@ export const WhatsAppAccountsProvider: React.FC<{ children: React.ReactNode }> =
     isCoexistence?: boolean;
     featureType?: string;
     sessionInfoVersion?: '4' | '3' | '2';
+    esVersion?: 'v4' | 'v3';
     migrationMode?: boolean;
   }): Promise<void> => {
     const effectiveOrgId = getEffectiveOrgId();
@@ -559,7 +561,7 @@ export const WhatsAppAccountsProvider: React.FC<{ children: React.ReactNode }> =
         }
 
         // Guaranteed safeguard: always invoke FB.init with valid version before FB.login
-        const resolvedVersion = metaStatus?.graphVersion || 'v22.0';
+        const resolvedVersion = computedMetaStatus?.graphVersion || metaStatus?.graphVersion || 'v24.0';
         try {
           window.FB.init({
             appId: resolvedAppId,
@@ -574,11 +576,12 @@ export const WhatsAppAccountsProvider: React.FC<{ children: React.ReactNode }> =
         // Coexistence vs Standard: featureType determines whether Meta opens the WhatsApp Business App mobile onboarding branch
         const isCoexistence = options?.isCoexistence !== false;
         const featureType = options?.featureType || (isCoexistence ? 'whatsapp_business_app_onboarding' : undefined);
-        const targetVersion = options?.sessionInfoVersion || '4';
+        const sessionInfoVersion = options?.sessionInfoVersion || '3';
+        const esVersion = options?.esVersion || 'v4';
 
         const extrasPayload: Record<string, unknown> = {
-          sessionInfoVersion: targetVersion,
-          version: targetVersion === '4' ? 4 : 3,
+          version: esVersion,
+          sessionInfoVersion,
           setup: {
             external_id: effectiveOrgId,
             ...(options?.migrationMode ? { allow_migration: true } : {}),

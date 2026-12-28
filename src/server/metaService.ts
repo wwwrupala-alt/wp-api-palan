@@ -188,7 +188,7 @@ export function getMetaConfig() {
   const configId = (adminMetaConfigOverrides.configId || process.env.META_CONFIG_ID || process.env.VITE_META_CONFIG_ID || '').trim();
   const verifyToken = (adminMetaConfigOverrides.verifyToken || process.env.META_WEBHOOK_VERIFY_TOKEN || 'cloudwaba_verify_token_secure').trim();
   const systemToken = (adminMetaConfigOverrides.systemToken || process.env.META_SYSTEM_USER_ACCESS_TOKEN || '').trim();
-  const graphVersion = (adminMetaConfigOverrides.graphVersion || process.env.META_GRAPH_VERSION || 'v22.0').trim();
+  const graphVersion = (adminMetaConfigOverrides.graphVersion || process.env.META_GRAPH_VERSION || 'v24.0').trim();
   const appUrl = (adminMetaConfigOverrides.appUrl || process.env.APP_URL || 'https://www.wabacloud.in').trim();
 
   return {
@@ -210,30 +210,49 @@ export async function handleSaveAdminMetaConfig(req: Request, res: Response) {
 
     // 1. If syncing globally (Master Admin default)
     if (syncGlobally) {
-      if (appId !== undefined) adminMetaConfigOverrides.appId = appId;
-      if (appSecret !== undefined) adminMetaConfigOverrides.appSecret = appSecret;
-      if (configId !== undefined) adminMetaConfigOverrides.configId = configId;
-      if (verifyToken !== undefined) adminMetaConfigOverrides.verifyToken = verifyToken;
-      if (systemToken !== undefined) adminMetaConfigOverrides.systemToken = systemToken;
-      if (graphVersion !== undefined) adminMetaConfigOverrides.graphVersion = graphVersion;
-      if (appUrl !== undefined) adminMetaConfigOverrides.appUrl = appUrl;
+      const globalUpdates: Record<string, any> = {
+        updatedAt: new Date().toISOString(),
+      };
+      const cleanAppId = typeof appId === 'string' ? appId.trim() : '';
+      const cleanAppSecret = typeof appSecret === 'string' ? appSecret.trim() : '';
+      const cleanConfigId = typeof configId === 'string' ? configId.trim() : '';
+      const cleanVerifyToken = typeof verifyToken === 'string' ? verifyToken.trim() : '';
+      const cleanSystemToken = typeof systemToken === 'string' ? systemToken.trim() : '';
+      const cleanGraphVersion = typeof graphVersion === 'string' ? graphVersion.trim() : '';
+      const cleanAppUrl = typeof appUrl === 'string' ? appUrl.trim() : '';
+
+      if (cleanAppId) {
+        adminMetaConfigOverrides.appId = cleanAppId;
+        globalUpdates.appId = cleanAppId;
+      }
+      if (cleanAppSecret) {
+        adminMetaConfigOverrides.appSecret = cleanAppSecret;
+        globalUpdates.appSecret = cleanAppSecret;
+      }
+      if (cleanConfigId) {
+        adminMetaConfigOverrides.configId = cleanConfigId;
+        globalUpdates.configId = cleanConfigId;
+      }
+      if (cleanVerifyToken) {
+        adminMetaConfigOverrides.verifyToken = cleanVerifyToken;
+        globalUpdates.verifyToken = cleanVerifyToken;
+      }
+      if (cleanSystemToken) {
+        adminMetaConfigOverrides.systemToken = cleanSystemToken;
+        globalUpdates.systemToken = cleanSystemToken;
+      }
+      if (cleanGraphVersion) {
+        adminMetaConfigOverrides.graphVersion = cleanGraphVersion;
+        globalUpdates.graphVersion = cleanGraphVersion;
+      }
+      if (cleanAppUrl) {
+        adminMetaConfigOverrides.appUrl = cleanAppUrl;
+        globalUpdates.appUrl = cleanAppUrl;
+      }
       isMetaConfigLoadedFromDb = true;
 
       try {
-        await setDoc(
-          doc(serverDb, 'system_config', 'meta_global'),
-          {
-            appId: appId || '',
-            appSecret: appSecret || '',
-            configId: configId || '',
-            systemToken: systemToken || '',
-            verifyToken: verifyToken || 'cloudwaba_verify_token_secure',
-            graphVersion: graphVersion || 'v22.0',
-            appUrl: appUrl || 'https://www.wabacloud.in',
-            updatedAt: new Date().toISOString(),
-          },
-          { merge: true }
-        );
+        await setDoc(doc(serverDb, 'system_config', 'meta_global'), globalUpdates, { merge: true });
       } catch (e) {
         console.warn('[MetaConfig] Failed to save meta_global in serverDb:', e);
       }
@@ -917,7 +936,7 @@ export async function getMetaHeaderHandleForMedia(
   token: string,
   appId: string,
   format: 'IMAGE' | 'VIDEO' | 'DOCUMENT',
-  graphVersion: string = 'v22.0'
+  graphVersion: string = 'v24.0'
 ): Promise<string> {
   // If already a valid Meta handle (starts with 4:)
   if (mediaInput && typeof mediaInput === 'string' && mediaInput.startsWith('4:')) {
@@ -1069,7 +1088,7 @@ export async function handleCreateTemplate(req: Request, res: Response) {
                 token,
                 config.appId || '28291855670435316',
                 format as any,
-                config.graphVersion || 'v22.0'
+                config.graphVersion || 'v24.0'
               );
               // Verify handle is valid Meta handle (starts with 4:: or upload handle)
               if (metaHandle && (metaHandle.startsWith('4:') || metaHandle.includes(':'))) {
@@ -1087,7 +1106,7 @@ export async function handleCreateTemplate(req: Request, res: Response) {
                 token,
                 config.appId || '28291855670435316',
                 format as any,
-                config.graphVersion || 'v22.0'
+                config.graphVersion || 'v24.0'
               );
               updated.example = {
                 ...(comp.example || {}),
@@ -4050,7 +4069,7 @@ async function processIncomingWhatsAppWebhookPayload(value: any) {
         }).catch(() => {});
 
         if (token && phoneNumberId) {
-          const sendUrl = `https://graph.facebook.com/v22.0/${phoneNumberId}/messages`;
+          const sendUrl = `https://graph.facebook.com/${getMetaConfig().graphVersion || 'v24.0'}/${phoneNumberId}/messages`;
 
           // Build Dynamic Variable Context for Chatbot personalization (IST-safe)
           let resolvedLastTemplateName = '';
@@ -5197,7 +5216,7 @@ export async function handleUploadMedia(req: Request, res: Response) {
             token,
             appId,
             format,
-            config.graphVersion || 'v22.0'
+            config.graphVersion || 'v24.0'
           );
         }
       } catch (hErr) {

@@ -385,7 +385,7 @@ export const MasterApiHealthDashboard: React.FC = () => {
               </span>
             </div>
             <p className="text-[11px] text-neutral-500 font-mono">
-              Graph Version: <strong className="text-neutral-700 dark:text-neutral-300">{meta?.graphVersion || 'v22.0'}</strong>
+              Graph Version: <strong className="text-neutral-700 dark:text-neutral-300">{meta?.graphVersion || 'v24.0'}</strong>
               {meta?.metaLatencyMs && ` (${meta.metaLatencyMs}ms)`}
             </p>
           </div>

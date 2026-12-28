@@ -1965,6 +1965,27 @@ export async function handleUpdateMasterAdmin(req: Request, res: Response): Prom
     const currentData = userSnap.data() as UserProfile;
     const orgId = currentData.organizationId;
 
+    // Prevent assigning a custom domain that already belongs to another organization
+    const normalizedCustomDomain =
+      customDomain !== undefined
+        ? String(customDomain).trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0]
+        : undefined;
+    if (normalizedCustomDomain) {
+      const allOrgsSnap = await getDocs(collection(serverDb, 'organizations'));
+      const domainConflict = allOrgsSnap.docs.find((d) => {
+        if (d.id === orgId) return false;
+        const o = d.data() as any;
+        return String(o.customDomain || '').trim().toLowerCase() === normalizedCustomDomain;
+      });
+      if (domainConflict) {
+        const o = domainConflict.data() as any;
+        res.status(409).json({
+          error: `Custom domain "${normalizedCustomDomain}" is already assigned to "${o.name || domainConflict.id}". Please use a different domain.`,
+        });
+        return;
+      }
+    }
+
     let expiresAt = currentData.subscription?.expiresAt;
     if (targetExpiresAt) {
       expiresAt = new Date(targetExpiresAt).toISOString();
@@ -1995,7 +2016,9 @@ export async function handleUpdateMasterAdmin(req: Request, res: Response): Prom
       updatedAt: new Date().toISOString(),
     };
 
-    if (displayName) updates.displayName = displayName;
+    if (displayName && String(displayName).trim()) {
+      updates.displayName = String(displayName).trim();
+    }
     if (logoUrl !== undefined) {
       updates.logoUrl = logoUrl;
       updates.adminLogoUrl = logoUrl;
@@ -2076,7 +2099,15 @@ export async function handleUpdateMasterAdmin(req: Request, res: Response): Prom
         ...(contactPhone !== undefined ? { contactPhone } : {}),
         ...(businessName ? { name: businessName, adminBrandName: businessName } : {}),
         ...(customDomain !== undefined ? { customDomain: String(customDomain).trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0] } : {}),
-        ...(customBrandName !== undefined ? { customBrandName: String(customBrandName).trim(), adminBrandName: String(customBrandName).trim() } : {}),
+        ...(customBrandName !== undefined
+          ? {
+              customBrandName: String(customBrandName).trim(),
+              adminBrandName: String(customBrandName).trim(),
+              ...(!businessName && String(customBrandName).trim()
+                ? { name: String(customBrandName).trim() }
+                : {}),
+            }
+          : {}),
         ...(customLogoUrl !== undefined ? { customLogoUrl, logoUrl: customLogoUrl } : {}),
         ...(supportPhone !== undefined ? { supportPhone, contactPhone: supportPhone } : {}),
         ...(supportEmail !== undefined ? { supportEmail } : {}),
@@ -2086,7 +2117,8 @@ export async function handleUpdateMasterAdmin(req: Request, res: Response): Prom
     }
 
     // Propagate updated branding to all child team users under this admin
-    if (logoUrl !== undefined || contactPhone !== undefined || businessName) {
+    const effectiveUpdatedBrand = String(businessName || customBrandName || '').trim();
+    if (logoUrl !== undefined || contactPhone !== undefined || effectiveUpdatedBrand) {
       try {
         const allUsersSnap = await getDocs(collection(serverDb, 'users'));
         for (const uDoc of allUsersSnap.docs) {
@@ -2104,15 +2136,15 @@ export async function handleUpdateMasterAdmin(req: Request, res: Response): Prom
               childUpdates.contactPhone = contactPhone;
               childUpdates.adminContactPhone = contactPhone;
             }
-            if (businessName) {
-              childUpdates.adminBrandName = businessName;
+            if (effectiveUpdatedBrand) {
+              childUpdates.adminBrandName = effectiveUpdatedBrand;
             }
             await updateDoc(uDoc.ref, childUpdates).catch(() => {});
             if (uData.organizationId) {
               await updateDoc(doc(serverDb, 'organizations', uData.organizationId), {
                 ...(logoUrl !== undefined ? { logoUrl } : {}),
                 ...(contactPhone !== undefined ? { contactPhone } : {}),
-                ...(businessName ? { adminBrandName: businessName } : {}),
+                ...(effectiveUpdatedBrand ? { adminBrandName: effectiveUpdatedBrand } : {}),
                 updatedAt: new Date().toISOString(),
               }).catch(() => {});
             }
@@ -2451,7 +2483,29 @@ export async function handleSaveMasterPlan(req: Request, res: Response): Promise
       return;
     }
 
-    await setDoc(doc(serverDb, 'plans', plan.id), plan);
+    const cleanPlanName = String(plan.name).trim().toLowerCase();
+    const plansSnap = await getDocs(collection(serverDb, 'plans'));
+    const existingWithSameName = plansSnap.docs.find((d) => {
+      if (d.id === plan.id) return false;
+      const p = d.data() as any;
+      return String(p.name || '').trim().toLowerCase() === cleanPlanName;
+    });
+    if (existingWithSameName) {
+      res.status(409).json({
+        error: `A SaaS plan named "${plan.name}" already exists (${existingWithSameName.id}). Please use a different name or edit that plan.`,
+      });
+      return;
+    }
+
+    const existingDoc = plansSnap.docs.find((d) => d.id === plan.id);
+    if (existingDoc && (req.body as any).isNew === true) {
+      res.status(409).json({
+        error: `Plan ID "${plan.id}" already exists. Please use a different Plan ID or edit the existing plan.`,
+      });
+      return;
+    }
+
+    await setDoc(doc(serverDb, 'plans', plan.id), plan, { merge: true });
     await recordAuditLog({
       actorId: 'master_admin_root',
       actorName: 'Master Admin',
@@ -2461,6 +2515,7 @@ export async function handleSaveMasterPlan(req: Request, res: Response): Promise
       details: `Saved SaaS plan ${plan.name} (${plan.price} ${plan.currency})`,
     });
 
+    invalidateMasterAdminCache();
     res.json({ success: true, plan });
   } catch (err: any) {
     res.status(500).json({ error: err.message || 'Failed to save plan.' });
@@ -2847,6 +2902,42 @@ export async function handleUpdateAdminUser(req: Request, res: Response): Promis
       return;
     }
 
+    // Prevent editing a user's mobile or email to collide with another existing account
+    const cleanNewPhone = phone !== undefined ? String(phone).trim().replace(/[^0-9]/g, '') : undefined;
+    const cleanNewEmail = email !== undefined ? String(email).trim().toLowerCase() : undefined;
+    if (cleanNewPhone || cleanNewEmail) {
+      const allUsersSnap = await getDocs(collection(serverDb, 'users'));
+      if (cleanNewPhone) {
+        const phoneConflict = allUsersSnap.docs.find((d) => {
+          if (d.id === userId) return false;
+          const u = d.data() as any;
+          const uPhone = String(u.phone || '').trim().replace(/[^0-9]/g, '');
+          return uPhone && uPhone === cleanNewPhone;
+        });
+        if (phoneConflict) {
+          const u = phoneConflict.data() as any;
+          res.status(409).json({
+            error: `Mobile number ${cleanNewPhone} is already registered to "${u.displayName || phoneConflict.id}". Please use a different mobile number.`,
+          });
+          return;
+        }
+      }
+      if (cleanNewEmail) {
+        const emailConflict = allUsersSnap.docs.find((d) => {
+          if (d.id === userId) return false;
+          const u = d.data() as any;
+          return String(u.email || '').trim().toLowerCase() === cleanNewEmail;
+        });
+        if (emailConflict) {
+          const u = emailConflict.data() as any;
+          res.status(409).json({
+            error: `Email "${cleanNewEmail}" is already registered to "${u.displayName || emailConflict.id}". Please use a different email.`,
+          });
+          return;
+        }
+      }
+    }
+
     let expiresAt = currentData.subscription?.expiresAt;
     if (req.body.targetExpiresAt) {
       expiresAt = new Date(req.body.targetExpiresAt).toISOString();
@@ -2902,17 +2993,21 @@ export async function handleUpdateAdminUser(req: Request, res: Response): Promis
 
     if (newPassword && String(newPassword).trim().length >= 6) {
       updateUserPasswordEverywhere(userId, String(newPassword).trim());
-    } else {
-      invalidateUserCache();
     }
+    invalidateUserCache();
+    invalidateMasterAdminCache();
 
-    // Sync status and subscription to user's dedicated organization workspace
+    // Sync status, name, and subscription to user's dedicated organization workspace
     if (currentData.organizationId && currentData.organizationId !== orgId) {
-      await updateDoc(doc(serverDb, 'organizations', currentData.organizationId), {
+      const orgSyncPayload: Record<string, any> = {
         status: status || currentData.subscription?.status || 'active',
         subscription: updatedSub,
         updatedAt: new Date().toISOString(),
-      }).catch(() => {});
+      };
+      if (displayName && String(displayName).trim()) {
+        orgSyncPayload.name = `${String(displayName).trim()}'s Workspace`;
+      }
+      await updateDoc(doc(serverDb, 'organizations', currentData.organizationId), orgSyncPayload).catch(() => {});
     }
 
     await recordAuditLog({

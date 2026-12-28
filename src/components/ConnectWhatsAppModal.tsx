@@ -188,7 +188,8 @@ export const ConnectWhatsAppModal: React.FC<ConnectWhatsAppModalProps> = ({
             : embeddedMode === 'migration'
             ? 'whatsapp_waba_migration'
             : undefined,
-        sessionInfoVersion: '4', // Enforce Meta Embedded Signup V4 (15 Oct 2026 standard)
+        sessionInfoVersion: '3', // Meta Embedded Signup v4 session event format
+        esVersion: 'v4',
         migrationMode: embeddedMode === 'migration',
       });
       setSuccess('WhatsApp Account successfully connected via Meta Embedded Signup V4!');
@@ -494,7 +495,7 @@ export const ConnectWhatsAppModal: React.FC<ConnectWhatsAppModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                Official Meta Cloud API v22.0 &bull; Embedded Signup V4 &bull; WABA Migration Engine
+                Official Meta Cloud API v24.0 &bull; Embedded Signup V4 &bull; WABA Migration Engine
               </p>
             </div>
           </div>
@@ -608,7 +609,7 @@ export const ConnectWhatsAppModal: React.FC<ConnectWhatsAppModalProps> = ({
                     </span>
                   </div>
                   <span className="text-[10px] bg-emerald-600 text-white font-mono px-2 py-0.5 rounded-full font-bold">
-                    sessionInfoVersion: "4"
+                    version: "v4" &bull; sessionInfoVersion: "3"
                   </span>
                 </div>
                 <p className="text-[11px] text-emerald-800 dark:text-emerald-300 leading-relaxed">
@@ -699,7 +700,7 @@ export const ConnectWhatsAppModal: React.FC<ConnectWhatsAppModalProps> = ({
                       <span>Meta Embedded Signup V4 Active Parameters</span>
                     </span>
                     <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-950 px-2 py-0.5 rounded-full font-bold">
-                      Graph API v22.0
+                      Graph API v24.0
                     </span>
                   </div>
 
@@ -713,8 +714,8 @@ export const ConnectWhatsAppModal: React.FC<ConnectWhatsAppModalProps> = ({
                       <MaskedIdDisplay value={effectiveConfigId} label="Configuration ID" digitsToShow={1} />
                     </div>
                     <div>
-                      <span className="text-neutral-500 font-sans block text-[10px]">Session Info Version:</span>
-                      <strong className="text-emerald-700 dark:text-emerald-400">"4" (Oct 2026 Ready)</strong>
+                      <span className="text-neutral-500 font-sans block text-[10px]">ES / Session Version:</span>
+                      <strong className="text-emerald-700 dark:text-emerald-400">v4 &bull; sessionInfo "3"</strong>
                     </div>
                     <div>
                       <span className="text-neutral-500 font-sans block text-[10px]">Feature Flag:</span>

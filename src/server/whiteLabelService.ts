@@ -260,35 +260,92 @@ export async function handleUpdateAdminBranding(req: Request, res: Response) {
     const orgRef = doc(serverDb, 'organizations', orgId);
     const updates: any = {};
     if (customBrandName !== undefined) {
-      updates.adminBrandName = customBrandName.trim();
-      updates.customBrandName = customBrandName.trim();
+      const trimmedBrand = String(customBrandName).trim();
+      updates.adminBrandName = trimmedBrand;
+      updates.customBrandName = trimmedBrand;
+      if (trimmedBrand) {
+        updates.name = trimmedBrand;
+      }
     }
     if (logoUrl !== undefined) {
       updates.logoUrl = logoUrl;
       updates.customLogoUrl = logoUrl;
     }
     if (contactPhone !== undefined || supportPhone !== undefined) {
-      const phone = (supportPhone || contactPhone || '').trim();
+      const phone = String(supportPhone || contactPhone || '').trim();
       updates.contactPhone = phone;
       updates.supportPhone = phone;
     }
     if (supportEmail !== undefined) {
-      updates.supportEmail = supportEmail.trim();
+      updates.supportEmail = String(supportEmail).trim();
     }
 
+    updates.updatedAt = new Date().toISOString();
     await updateDoc(orgRef, updates);
 
     if (userId) {
       try {
-        await updateDoc(doc(serverDb, 'users', userId), {
-          adminBrandName: updates.adminBrandName,
-          adminLogoUrl: updates.logoUrl,
-          adminContactPhone: updates.contactPhone,
-          supportEmail: updates.supportEmail,
-        });
+        const userUpdates: Record<string, any> = {
+          updatedAt: new Date().toISOString(),
+        };
+        if (updates.adminBrandName !== undefined) userUpdates.adminBrandName = updates.adminBrandName;
+        if (updates.customBrandName !== undefined) userUpdates.customBrandName = updates.customBrandName;
+        if (updates.logoUrl !== undefined) {
+          userUpdates.logoUrl = updates.logoUrl;
+          userUpdates.adminLogoUrl = updates.logoUrl;
+        }
+        if (updates.contactPhone !== undefined) {
+          userUpdates.contactPhone = updates.contactPhone;
+          userUpdates.adminContactPhone = updates.contactPhone;
+        }
+        if (updates.supportEmail !== undefined) userUpdates.supportEmail = updates.supportEmail;
+        await updateDoc(doc(serverDb, 'users', userId), userUpdates);
       } catch (uErr) {
         console.warn('Could not update user profile with branding:', uErr);
       }
+    }
+
+    // Propagate updated branding to all child team users under this admin
+    try {
+      const allUsersSnap = await getDocs(collection(serverDb, 'users'));
+      for (const uDoc of allUsersSnap.docs) {
+        const uData = uDoc.data() as any;
+        if (
+          uData.role === 'user' &&
+          (uData.adminOrganizationId === orgId || (userId && uData.managedByAdminId === userId))
+        ) {
+          const childUserUpdates: Record<string, any> = {
+            updatedAt: new Date().toISOString(),
+          };
+          const childOrgUpdates: Record<string, any> = {
+            updatedAt: new Date().toISOString(),
+          };
+          if (updates.adminBrandName !== undefined) {
+            childUserUpdates.adminBrandName = updates.adminBrandName;
+            childOrgUpdates.adminBrandName = updates.adminBrandName;
+          }
+          if (updates.logoUrl !== undefined) {
+            childUserUpdates.logoUrl = updates.logoUrl;
+            childUserUpdates.adminLogoUrl = updates.logoUrl;
+            childOrgUpdates.logoUrl = updates.logoUrl;
+          }
+          if (updates.contactPhone !== undefined) {
+            childUserUpdates.contactPhone = updates.contactPhone;
+            childUserUpdates.adminContactPhone = updates.contactPhone;
+            childOrgUpdates.contactPhone = updates.contactPhone;
+          }
+          if (updates.supportEmail !== undefined) {
+            childUserUpdates.supportEmail = updates.supportEmail;
+            childOrgUpdates.supportEmail = updates.supportEmail;
+          }
+          await updateDoc(uDoc.ref, childUserUpdates).catch(() => {});
+          if (uData.organizationId && uData.organizationId !== orgId) {
+            await updateDoc(doc(serverDb, 'organizations', uData.organizationId), childOrgUpdates).catch(() => {});
+          }
+        }
+      }
+    } catch (propErr) {
+      console.warn('Could not propagate branding to child users:', propErr);
     }
 
     invalidateWhiteLabelCache();
