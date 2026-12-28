@@ -1737,6 +1737,69 @@ export async function handleCreateMasterAdmin(req: Request, res: Response): Prom
     // Brand new, completely ISOLATED organization ID
     const newOrgId = `org_${uniqueSuffix}`;
 
+    // Prevent overwriting any existing admin, user, organization, or custom domain
+    const [existingUserSnap, existingOrgSnap, allUsersSnap, allOrgsSnap] = await Promise.all([
+      getDoc(doc(serverDb, 'users', adminUid)),
+      getDoc(doc(serverDb, 'organizations', newOrgId)),
+      getDocs(collection(serverDb, 'users')),
+      cleanCustomDomain ? getDocs(collection(serverDb, 'organizations')) : Promise.resolve(null),
+    ]);
+
+    if (existingUserSnap.exists() || existingOrgSnap.exists()) {
+      const existingData = existingOrgSnap.exists()
+        ? (existingOrgSnap.data() as any)
+        : (existingUserSnap.data() as any);
+      const existingLabel =
+        existingData?.name || existingData?.adminBrandName || existingData?.displayName || newOrgId;
+      res.status(409).json({
+        error: `Mobile number ${cleanPhone || uniqueSuffix} already exists under "${existingLabel}" (${newOrgId}). Please use a different mobile number or edit the existing admin instead.`,
+      });
+      return;
+    }
+
+    if (cleanPhone) {
+      const phoneConflict = allUsersSnap.docs.find((d) => {
+        const u = d.data() as any;
+        const uPhone = String(u.phone || '').trim().replace(/[^0-9]/g, '');
+        return uPhone && uPhone === cleanPhone;
+      });
+      if (phoneConflict) {
+        const u = phoneConflict.data() as any;
+        res.status(409).json({
+          error: `Mobile number ${cleanPhone} is already registered to "${u.adminBrandName || u.displayName || phoneConflict.id}". Please use a different mobile number.`,
+        });
+        return;
+      }
+    }
+
+    if (cleanEmail) {
+      const emailConflict = allUsersSnap.docs.find((d) => {
+        const u = d.data() as any;
+        return String(u.email || '').trim().toLowerCase() === cleanEmail;
+      });
+      if (emailConflict) {
+        const u = emailConflict.data() as any;
+        res.status(409).json({
+          error: `Email "${cleanEmail}" is already registered to "${u.adminBrandName || u.displayName || emailConflict.id}". Please use a different email.`,
+        });
+        return;
+      }
+    }
+
+    if (cleanCustomDomain && allOrgsSnap) {
+      const domainConflict = allOrgsSnap.docs.find((d) => {
+        const o = d.data() as any;
+        return String(o.customDomain || '').trim().toLowerCase() === cleanCustomDomain;
+      });
+      if (domainConflict) {
+        const o = domainConflict.data() as any;
+        res.status(409).json({
+          error: `Custom domain "${cleanCustomDomain}" is already assigned to "${o.name || domainConflict.id}". Please use a different domain.`,
+        });
+        return;
+      }
+    }
+
     const numValidityDays = Math.max(1, Number(validityDays) || 30);
     const expiresAt = new Date(Date.now() + numValidityDays * 24 * 60 * 60 * 1000).toISOString();
 
@@ -1834,7 +1897,8 @@ export async function handleCreateMasterAdmin(req: Request, res: Response): Prom
       details: `Created new Admin ${adminName} (${cleanPhone || cleanEmail}) with fresh 0-data workspace ${newOrgId}`,
     });
 
-    // Invalidate master admin caches immediately so new tenant displays live!
+    // Invalidate master admin and user caches immediately so new tenant displays live!
+    invalidateUserCache();
     invalidateMasterAdminCache();
     invalidateWhiteLabelCache();
 
@@ -2509,12 +2573,61 @@ export async function handleCreateAdminUser(req: Request, res: Response): Promis
       return;
     }
 
-    // Check Admin's plan limits for max users
-    const orgSnap = await getDoc(doc(serverDb, 'organizations', orgId));
+    const cleanPhone = String(phone || '').trim().replace(/[^0-9]/g, '');
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const userId = `usr_${cleanPhone || Date.now().toString()}`;
+    const userOrgId = `org_${userId}`;
+
+    // Check Admin's plan limits and prevent duplicate user/phone/email from overwriting an existing workspace
+    const [orgSnap, currentUsersSnap, existingUserDoc, existingUserOrgDoc] = await Promise.all([
+      getDoc(doc(serverDb, 'organizations', orgId)),
+      getDocs(collection(serverDb, 'users')),
+      getDoc(doc(serverDb, 'users', userId)),
+      getDoc(doc(serverDb, 'organizations', userOrgId)),
+    ]);
+
+    if (existingUserDoc.exists() || existingUserOrgDoc.exists()) {
+      const existingData = existingUserDoc.exists()
+        ? (existingUserDoc.data() as any)
+        : (existingUserOrgDoc.data() as any);
+      res.status(409).json({
+        error: `Mobile number ${cleanPhone || userId} is already registered to "${existingData?.displayName || existingData?.name || userId}". Please use a different mobile number.`,
+      });
+      return;
+    }
+
+    if (cleanPhone) {
+      const phoneConflict = currentUsersSnap.docs.find((d) => {
+        const u = d.data() as any;
+        const uPhone = String(u.phone || '').trim().replace(/[^0-9]/g, '');
+        return uPhone && uPhone === cleanPhone;
+      });
+      if (phoneConflict) {
+        const u = phoneConflict.data() as any;
+        res.status(409).json({
+          error: `Mobile number ${cleanPhone} is already registered to "${u.displayName || phoneConflict.id}". Please use a different mobile number.`,
+        });
+        return;
+      }
+    }
+
+    if (cleanEmail) {
+      const emailConflict = currentUsersSnap.docs.find((d) => {
+        const u = d.data() as any;
+        return String(u.email || '').trim().toLowerCase() === cleanEmail;
+      });
+      if (emailConflict) {
+        const u = emailConflict.data() as any;
+        res.status(409).json({
+          error: `Email "${cleanEmail}" is already registered to "${u.displayName || emailConflict.id}". Please use a different email.`,
+        });
+        return;
+      }
+    }
+
     if (orgSnap.exists()) {
       const orgData = orgSnap.data() as Organization;
       const maxAllowed = orgData.subscription?.maxUsers || 10;
-      const currentUsersSnap = await getDocs(collection(serverDb, 'users'));
       const tenantUsersCount = currentUsersSnap.docs.filter((d) => {
         const u = d.data() as any;
         return (
@@ -2530,11 +2643,6 @@ export async function handleCreateAdminUser(req: Request, res: Response): Promis
         return;
       }
     }
-
-    const cleanPhone = String(phone || '').trim().replace(/[^0-9]/g, '');
-    const cleanEmail = String(email || '').trim().toLowerCase();
-    const userId = `usr_${cleanPhone || Date.now().toString()}`;
-    const userOrgId = `org_${userId}`;
 
     // Get Admin's organization to inherit metaAppConfig, logoUrl, contactPhone, and branding
     let adminMetaConfig: any = undefined;

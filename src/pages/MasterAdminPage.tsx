@@ -454,11 +454,36 @@ export const MasterAdminPage: React.FC = () => {
       return 0;
     });
 
+  const cleanNewAdminPhone = newAdminPhone.trim().replace(/[^0-9]/g, '');
+  const cleanNewAdminEmail = newAdminEmail.trim().toLowerCase();
+  const duplicatePhoneAdmin = cleanNewAdminPhone
+    ? admins.find((a) => String(a.phone || '').trim().replace(/[^0-9]/g, '') === cleanNewAdminPhone)
+    : undefined;
+  const duplicateEmailAdmin = cleanNewAdminEmail
+    ? admins.find((a) => String(a.email || '').trim().toLowerCase() === cleanNewAdminEmail)
+    : undefined;
+
   // Handle Create Admin
   const handleCreateAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newAdminName.trim() || !newAdminPassword.trim() || (!newAdminEmail.trim() && !newAdminPhone.trim())) {
       toast.showWarning('Missing Details', 'Please fill name, email/mobile and initial password.');
+      return;
+    }
+
+    if (duplicatePhoneAdmin) {
+      toast.showError(
+        'Mobile Number Already Registered',
+        `${newAdminPhone.trim()} already belongs to "${duplicatePhoneAdmin.businessName || duplicatePhoneAdmin.customBrandName || duplicatePhoneAdmin.displayName}". Please use a different mobile number.`
+      );
+      return;
+    }
+
+    if (duplicateEmailAdmin) {
+      toast.showError(
+        'Email Already Registered',
+        `${newAdminEmail.trim()} already belongs to "${duplicateEmailAdmin.businessName || duplicateEmailAdmin.customBrandName || duplicateEmailAdmin.displayName}". Please use a different email.`
+      );
       return;
     }
 
@@ -2027,8 +2052,17 @@ export const MasterAdminPage: React.FC = () => {
                     placeholder="e.g. 9876543210"
                     value={newAdminPhone}
                     onChange={(e) => setNewAdminPhone(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 font-mono text-xs"
+                    className={`w-full px-3.5 py-2.5 rounded-xl border bg-white dark:bg-neutral-800 font-mono text-xs ${
+                      duplicatePhoneAdmin
+                        ? 'border-red-500 dark:border-red-500 focus:outline-hidden focus:ring-2 focus:ring-red-500/30'
+                        : 'border-neutral-300 dark:border-neutral-700'
+                    }`}
                   />
+                  {duplicatePhoneAdmin && (
+                    <p className="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">
+                      Yeh number pehle se &ldquo;{duplicatePhoneAdmin.businessName || duplicatePhoneAdmin.customBrandName || duplicatePhoneAdmin.displayName}&rdquo; ke paas registered hai. Dusra number dalein.
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="font-semibold text-neutral-700 dark:text-neutral-300 mb-1 block">
@@ -2039,8 +2073,17 @@ export const MasterAdminPage: React.FC = () => {
                     placeholder="admin@agency.com"
                     value={newAdminEmail}
                     onChange={(e) => setNewAdminEmail(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800"
+                    className={`w-full px-3.5 py-2.5 rounded-xl border bg-white dark:bg-neutral-800 ${
+                      duplicateEmailAdmin
+                        ? 'border-red-500 dark:border-red-500 focus:outline-hidden focus:ring-2 focus:ring-red-500/30'
+                        : 'border-neutral-300 dark:border-neutral-700'
+                    }`}
                   />
+                  {duplicateEmailAdmin && (
+                    <p className="mt-1 text-[11px] font-medium text-red-600 dark:text-red-400">
+                      Yeh email pehle se &ldquo;{duplicateEmailAdmin.businessName || duplicateEmailAdmin.customBrandName || duplicateEmailAdmin.displayName}&rdquo; ke paas registered hai.
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -2536,8 +2579,8 @@ export const MasterAdminPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={creatingAdmin}
-                  className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-md transition-colors cursor-pointer flex items-center space-x-1.5"
+                  disabled={creatingAdmin || Boolean(duplicatePhoneAdmin) || Boolean(duplicateEmailAdmin)}
+                  className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-md transition-colors cursor-pointer flex items-center space-x-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {creatingAdmin ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                   <span>Provision New Admin</span>
