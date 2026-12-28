@@ -71,24 +71,15 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           </button>
         </div>
       ) : variant === 'sidebar' ? (
-        <div className={`mx-3 mb-2 p-3 rounded-2xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-750 flex flex-col space-y-2 ${className}`}>
-          <div className="flex items-center space-x-2">
-            <div className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
-              <Smartphone className="w-3.5 h-3.5" />
-            </div>
-            <div className="truncate">
-              <p className="text-xs font-bold text-neutral-900 dark:text-white leading-tight">Install WABACLOUD</p>
-              <p className="text-[10px] text-neutral-500 dark:text-neutral-400">Native app experience</p>
-            </div>
-          </div>
+        <div className={`px-3 py-1.5 border-t border-neutral-100 dark:border-neutral-800/70 shrink-0 ${className}`}>
           <button
             type="button"
             onClick={handleInstallClick}
             disabled={installing}
-            className="w-full py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-colors flex items-center justify-center space-x-1.5 cursor-pointer"
+            className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>{isIOS ? 'Install on iOS' : 'Install App'}</span>
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{isIOS ? 'Install on iOS' : 'Install App'}</span>
           </button>
         </div>
       ) : (

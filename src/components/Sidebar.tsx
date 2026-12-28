@@ -123,99 +123,127 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   };
 
-  const navItems: Array<{ id: string; label: string; icon: any; badge?: string }> = [];
+  type NavItem = { id: string; label: string; icon: React.ComponentType<{ className?: string }>; title?: string };
+  type NavSection = { title: string; items: NavItem[] };
 
-  // Master Admin Dedicated Control Tab
-  if (isMasterAdmin && !impersonatedBy) {
-    navItems.push({
-      id: 'master',
-      label: 'Master Admin Control',
-      icon: Crown,
-      badge: 'Super',
-    });
-  }
+  const workspaceItems: NavItem[] = [{ id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }];
 
-  // Base Workspace Tabs
-  navItems.push({ id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard });
-
-  // Check permission for Inbox
   const canAccessInbox =
     isMasterAdmin ||
     (userProfile?.canAccessInbox !== false &&
       (userProfile?.subscription?.features as any)?.canInbox !== false);
   if (canAccessInbox) {
-    navItems.push({ id: 'inbox', label: 'Inbox', icon: MessageSquare });
+    workspaceItems.push({ id: 'inbox', label: 'Inbox', icon: MessageSquare });
   }
 
-  navItems.push(
+  workspaceItems.push(
     { id: 'contacts', label: 'Contacts', icon: Users },
-    { id: 'templates', label: 'Templates', icon: FileText },
-    { id: 'campaigns', label: 'Campaigns', icon: Send }
+    { id: 'templates', label: 'Templates', icon: FileText }
   );
 
-  // Check permission for Drip Campaigns
+  const growthItems: NavItem[] = [{ id: 'campaigns', label: 'Campaigns', icon: Send }];
+
   const canAccessDrip =
     isMasterAdmin ||
     (userProfile?.canAccessDripCampaigns !== false &&
       (userProfile?.subscription?.features as any)?.canDripCampaigns !== false);
   if (canAccessDrip) {
-    navItems.push({ id: 'drip', label: 'Drip Campaigns', icon: Workflow, badge: 'Pro' });
+    growthItems.push({ id: 'drip', label: 'Drip Campaigns', icon: Workflow });
   }
 
-  navItems.push({ id: 'analytics', label: 'Campaign Analytics', icon: BarChart3 });
+  growthItems.push({ id: 'analytics', label: 'Analytics', icon: BarChart3 });
 
-  // Check permission for Campaign Leads & CRM Retargeting
   const canAccessCrmLeads =
     isMasterAdmin ||
     (userProfile?.canAccessCrmLeads !== false &&
       (userProfile?.subscription?.features as any)?.canAccessCrmLeads !== false &&
       (userProfile?.subscription?.features as any)?.canCrmLeads !== false);
   if (canAccessCrmLeads) {
-    navItems.push({
-      id: 'crm-leads',
-      label: 'Campaign Leads & CRM',
-      icon: Target,
-      badge: 'Hot',
-    });
+    growthItems.push({ id: 'crm-leads', label: 'CRM Leads', icon: Target });
   }
 
-  // Check permission for Automations (Bot & Automations)
   const canAccessAutomations =
     isMasterAdmin ||
     (userProfile?.canAccessAutomations !== false &&
       (userProfile?.subscription?.features as any)?.canAutomations !== false);
   if (canAccessAutomations) {
-    navItems.push({ id: 'automations', label: 'Automations', icon: Bot });
+    growthItems.push({ id: 'automations', label: 'Automations', icon: Bot });
   }
 
-  // Check opt-in permission for Voice AI & External WhatsApp API (shown directly above Users & Team)
+  const systemItems: NavItem[] = [];
+
   const canAccessVoiceAiApi =
     isMasterAdmin ||
     userProfile?.canAccessVoiceAiApi === true ||
     (userProfile?.subscription?.features as any)?.canAccessVoiceAiApi === true;
   if (canAccessVoiceAiApi) {
-    navItems.push({ id: 'voice-ai-api', label: 'Voice AI & API', icon: Webhook });
+    systemItems.push({ id: 'voice-ai-api', label: 'Voice AI & API', icon: Webhook });
   }
 
-  // Admin and Master Admin Tenant Controls (Hidden from standard Users)
   if (isAdmin || isMasterAdmin) {
-    navItems.push({ id: 'users', label: 'Users & Team', icon: Users });
+    systemItems.push({ id: 'users', label: 'Users & Team', icon: Users });
 
-    // Only show 'Settings & Meta Cloud API' if Master Admin or permitted
     const canAccessSettings = isMasterAdmin || userProfile?.canAccessSettingsMetaApi !== false;
     if (canAccessSettings) {
-      navItems.push({ id: 'admin', label: 'Settings & Meta Cloud API', icon: ShieldCheck });
+      systemItems.push({ id: 'admin', label: 'Meta Settings', icon: ShieldCheck });
     }
   }
 
-  // Pre-Paid Wallet & Balance: Placed below Settings & Meta and above WhatsApp Numbers
   const canAccessWallet = isMasterAdmin || userProfile?.canAccessWallet !== false;
   if (canAccessWallet) {
-    navItems.push({ id: 'wallet', label: 'Prepaid Wallet & Balance', icon: Wallet });
+    systemItems.push({ id: 'wallet', label: 'Wallet', icon: Wallet });
   }
 
   // LAST ITEM IN MENU: WhatsApp Numbers (PIN protected)
-  navItems.push({ id: 'whatsapp', label: 'WhatsApp Numbers', icon: Smartphone });
+  systemItems.push({
+    id: 'whatsapp',
+    label: 'WhatsApp Numbers',
+    icon: Smartphone,
+    title: 'PIN protected',
+  });
+
+  const navSections: NavSection[] = [];
+  if (isMasterAdmin && !impersonatedBy) {
+    navSections.push({
+      title: 'Platform',
+      items: [{ id: 'master', label: 'Master Control', icon: Crown }],
+    });
+  }
+  if (workspaceItems.length > 0) {
+    navSections.push({ title: 'Workspace', items: workspaceItems });
+  }
+  if (growthItems.length > 0) {
+    navSections.push({ title: 'Growth', items: growthItems });
+  }
+  if (systemItems.length > 0) {
+    navSections.push({ title: 'System', items: systemItems });
+  }
+
+  const workspaceBrandName =
+    (branding.isCustomDomain ? branding.brandName : null) ||
+    (userProfile?.role === 'user' &&
+    (userProfile?.adminBrandName || (organization as any)?.adminBrandName)
+      ? userProfile.adminBrandName || (organization as any).adminBrandName
+      : organization?.name || branding.brandName || 'Workspace');
+
+  const workspaceSubtitle = branding.isCustomDomain
+    ? `${branding.brandName} Portal`
+    : userProfile?.role === 'user'
+    ? 'Customer Portal'
+    : isMasterAdmin
+    ? 'Platform Admin'
+    : 'Business Portal';
+
+  const brandLogoUrl =
+    branding.logoUrl || organization?.logoUrl || userProfile?.adminLogoUrl || userProfile?.logoUrl;
+
+  const helplinePhone = organization?.contactPhone || userProfile?.adminContactPhone;
+  const userRoleLabel =
+    isMasterAdmin && !impersonatedBy
+      ? 'Master Admin'
+      : isAdmin || userProfile?.role === 'owner'
+      ? 'Admin'
+      : 'User';
 
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
 
@@ -248,48 +276,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-40 w-64 bg-white dark:bg-neutral-900 border-r border-neutral-200 dark:border-neutral-800 flex flex-col transition-transform duration-200 ease-in-out lg:translate-x-0 ${
+        className={`fixed top-0 bottom-0 left-0 z-40 w-64 bg-white dark:bg-neutral-900 border-r border-neutral-200/80 dark:border-neutral-800 flex flex-col transition-transform duration-200 ease-in-out lg:translate-x-0 ${
           isMobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        {/* Brand Header with Admin's Custom Logo & Identity (Flexible for Square & Rectangular Logos) */}
-        <div className="h-16 px-3.5 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
-          <div className="flex items-center space-x-2.5 overflow-hidden w-full">
-            {(branding.logoUrl || organization?.logoUrl || userProfile?.adminLogoUrl || userProfile?.logoUrl) ? (
-              <div className="h-11 max-w-[145px] min-w-[42px] px-1.5 py-1 rounded-xl bg-white dark:bg-neutral-800/90 border border-neutral-200/90 dark:border-neutral-700/80 flex items-center justify-center shrink-0 shadow-2xs">
-                <img
-                  src={branding.logoUrl || organization?.logoUrl || userProfile?.adminLogoUrl || userProfile?.logoUrl}
-                  alt={(branding.isCustomDomain ? branding.brandName : null) || (userProfile?.role === 'user' ? (userProfile?.adminBrandName || (organization as any)?.adminBrandName || organization?.name) : organization?.name) || 'Admin Logo'}
-                  className="max-h-9 max-w-[135px] w-auto h-auto object-contain rounded-md"
-                />
-              </div>
+        {/* Clean Brand Header */}
+        <div className="h-14 px-4 border-b border-neutral-200/70 dark:border-neutral-800/80 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            {brandLogoUrl ? (
+              <img
+                src={brandLogoUrl}
+                alt={workspaceBrandName}
+                className="h-7 max-w-[100px] w-auto object-contain rounded shrink-0"
+              />
             ) : (
-              <div className="w-10 h-10 rounded-xl bg-emerald-600 flex items-center justify-center text-white shadow-sm shadow-emerald-500/30 shrink-0">
-                <MessageSquare className="w-5 h-5 fill-white/20" />
+              <div className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center text-white shrink-0">
+                <MessageSquare className="w-4 h-4 fill-white/20" />
               </div>
             )}
-            <div className="truncate min-w-0 flex-1">
-              <span className="font-bold text-sm tracking-tight text-neutral-900 dark:text-white block truncate" title={(branding.isCustomDomain ? branding.brandName : null) || (userProfile?.role === 'user' && (userProfile?.adminBrandName || (organization as any)?.adminBrandName) ? (userProfile.adminBrandName || (organization as any).adminBrandName) : (organization?.name || branding.brandName || 'Workspace'))}>
-                {(branding.isCustomDomain ? branding.brandName : null) ||
-                  (userProfile?.role === 'user' && (userProfile?.adminBrandName || (organization as any)?.adminBrandName)
-                    ? (userProfile.adminBrandName || (organization as any).adminBrandName)
-                    : (organization?.name || branding.brandName || 'Workspace'))}
-              </span>
-              <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold truncate">
-                {branding.isCustomDomain
-                  ? `${branding.brandName} Portal`
-                  : userProfile?.role === 'user'
-                  ? 'Official Customer Portal'
-                  : isMasterAdmin
-                  ? 'Platform Control Center'
-                  : 'WhatsApp Business Portal'}
+            <div className="min-w-0 flex-1">
+              <p
+                className="font-semibold text-[13px] leading-tight tracking-tight text-neutral-900 dark:text-white truncate"
+                title={workspaceBrandName}
+              >
+                {workspaceBrandName}
+              </p>
+              <p className="text-[10.5px] leading-tight text-neutral-500 dark:text-neutral-400 truncate">
+                {workspaceSubtitle}
               </p>
             </div>
           </div>
           {isMobileOpen && (
             <button
               onClick={() => setIsMobileOpen(false)}
-              className="lg:hidden p-1 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 rounded-lg ml-1 shrink-0"
+              className="lg:hidden p-1 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 rounded-md shrink-0 cursor-pointer"
               aria-label="Close sidebar"
             >
               <X className="w-4 h-4" />
@@ -297,142 +317,133 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* WhatsApp Connection Status Badge */}
-        <div className="px-4 py-3 border-b border-neutral-100 dark:border-neutral-800/60 bg-neutral-50/50 dark:bg-neutral-900/50">
-          {activeAccount && activeAccount.connectionStatus === 'connected' ? (
-            <div className="flex items-center space-x-2 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/50 text-emerald-800 dark:text-emerald-300 text-xs">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <div className="truncate">
-                <p className="font-medium text-[11px] leading-tight">Connected Number</p>
-                <p className="font-mono text-[10px] opacity-90 truncate">{activeAccount.displayPhoneNumber}</p>
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center space-x-2 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/50 text-amber-800 dark:text-amber-300 text-xs">
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-              <div className="truncate">
-                <p className="font-medium text-[11px] leading-tight">No WhatsApp Connected</p>
-                <p className="text-[10px] opacity-80">Setup in WhatsApp tab</p>
-              </div>
-            </div>
-          )}
-        </div>
+        {/* Compact 1-Line Connection Strip */}
+        {activeAccount && activeAccount.connectionStatus === 'connected' ? (
+          <div className="px-4 py-2 border-b border-neutral-100 dark:border-neutral-800/70 bg-emerald-50/50 dark:bg-emerald-950/20 flex items-center gap-2 text-[11px] text-emerald-700 dark:text-emerald-300 shrink-0">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span className="font-medium shrink-0">Connected</span>
+            <span className="text-emerald-400 dark:text-emerald-700">&middot;</span>
+            <span className="font-mono text-[10.5px] truncate opacity-90">
+              {activeAccount.displayPhoneNumber}
+            </span>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => handleNavClick('whatsapp')}
+            className="w-full px-4 py-2 border-b border-neutral-100 dark:border-neutral-800/70 bg-amber-50/60 dark:bg-amber-950/20 hover:bg-amber-50 dark:hover:bg-amber-950/35 flex items-center gap-2 text-[11px] text-amber-800 dark:text-amber-300 shrink-0 transition-colors cursor-pointer"
+          >
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+            <span className="font-medium truncate">No WhatsApp</span>
+            <span className="text-amber-400 dark:text-amber-700">&middot;</span>
+            <span className="truncate opacity-85">Setup</span>
+          </button>
+        )}
 
-        {/* Navigation list */}
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = currentTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => handleNavClick(item.id)}
-                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${
-                  isActive
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800/60'
-                }`}
-              >
-                <div className="flex items-center space-x-3">
-                  <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-neutral-400 dark:text-neutral-500'}`} />
-                  <span>{item.label}</span>
-                </div>
-                {(item as any).badge && (
-                  <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wider ${
-                    isActive
-                      ? 'bg-white/20 text-white'
-                      : 'bg-purple-100 dark:bg-purple-950/80 text-purple-700 dark:text-purple-300'
-                  }`}>
-                    {(item as any).badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        {/* Grouped Single-Line Navigation */}
+        <nav className="flex-1 px-3 py-2.5 overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(163,163,163,0.35)_transparent] [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-neutral-300/70 dark:[&::-webkit-scrollbar-thumb]:bg-neutral-700/70 [&::-webkit-scrollbar-track]:bg-transparent">
+          {navSections.map((section, sectionIdx) => (
+            <div key={section.title} className={sectionIdx > 0 ? 'mt-3.5' : ''}>
+              <p className="px-2.5 pb-1 text-[10.5px] font-medium text-neutral-400 dark:text-neutral-500">
+                {section.title}
+              </p>
+              <div className="space-y-0.5">
+                {section.items.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = currentTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleNavClick(item.id)}
+                      title={item.title || item.label}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] transition-colors whitespace-nowrap cursor-pointer ${
+                        isActive
+                          ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300 font-medium'
+                          : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100/80 dark:hover:bg-neutral-800/60 font-normal'
+                      }`}
+                    >
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          isActive
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-neutral-400 dark:text-neutral-500'
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
 
-        {/* White-Label Admin Support Desk Card (Call Admin & WhatsApp removed; Business Brand Name displayed) */}
-        {(organization?.contactPhone || userProfile?.adminContactPhone || (userProfile?.role === 'user' ? (userProfile?.adminBrandName || (organization as any)?.adminBrandName) : organization?.name)) && (
-          <div className="mx-3 my-2 p-2.5 rounded-xl bg-gradient-to-br from-emerald-50/90 to-teal-50/70 dark:from-emerald-950/40 dark:to-teal-950/30 border border-emerald-200/80 dark:border-emerald-800/60 shadow-2xs space-y-2">
-            <div className="flex items-center space-x-2">
-              <div className="w-6 h-6 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
-                <Phone className="w-3.5 h-3.5" />
-              </div>
-              <div className="truncate min-w-0 flex-1">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-900 dark:text-emerald-200">
-                  {userProfile?.role === 'user' ? 'Admin Support Helpline' : 'Admin Helpline'}
-                </p>
-                {(organization?.contactPhone || userProfile?.adminContactPhone) ? (
-                  <p className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-400 truncate">
-                    {organization?.contactPhone || userProfile?.adminContactPhone}
-                  </p>
-                ) : (
-                  <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 truncate">
-                    Active Support Desk
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Business Brand Name Display (without the redundant 'Business Brand' label) */}
-            <div className="pt-1.5 border-t border-emerald-200/70 dark:border-emerald-800/50 flex items-center justify-center text-center">
-              <span
-                className="font-bold text-xs text-emerald-900 dark:text-emerald-200 truncate w-full text-center tracking-wide"
-                title={(userProfile?.role === 'user' && (userProfile?.adminBrandName || (organization as any)?.adminBrandName) ? (userProfile.adminBrandName || (organization as any).adminBrandName) : (organization?.name || 'Workspace'))}
-              >
-                {userProfile?.role === 'user' && (userProfile?.adminBrandName || (organization as any)?.adminBrandName)
-                  ? (userProfile.adminBrandName || (organization as any).adminBrandName)
-                  : (organization?.name || 'Workspace')}
-              </span>
-            </div>
+        {/* Slim Support Helpline Line (only when a real number exists) */}
+        {helplinePhone && (
+          <div className="px-4 py-2 border-t border-neutral-100 dark:border-neutral-800/70 flex items-center justify-between gap-2 text-[11px] shrink-0">
+            <span className="flex items-center gap-1.5 text-neutral-500 dark:text-neutral-400 shrink-0">
+              <Phone className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+              <span>Helpline</span>
+            </span>
+            <span className="font-mono text-[10.5px] font-medium text-neutral-700 dark:text-neutral-300 truncate">
+              {helplinePhone}
+            </span>
           </div>
         )}
 
         {/* In-App PWA Install Widget */}
         <PWAInstallButton variant="sidebar" />
 
-        {/* Footer: User profile, theme, logout */}
-        <div className="p-3 border-t border-neutral-200 dark:border-neutral-800 space-y-2 bg-neutral-50/50 dark:bg-neutral-900/40">
-          <div className="flex items-center justify-between px-2 py-1">
-            <div className="flex items-center space-x-2.5 overflow-hidden">
-              <div className="w-8 h-8 rounded-full bg-neutral-200 dark:bg-neutral-700 flex items-center justify-center text-xs font-semibold text-neutral-700 dark:text-neutral-200 shrink-0">
+        {/* Clean Unclipped Footer */}
+        <div className="px-3 py-2.5 border-t border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/40 dark:bg-neutral-900/60 space-y-2 shrink-0">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <div className="w-7 h-7 rounded-full bg-neutral-200/80 dark:bg-neutral-800 flex items-center justify-center text-[11px] font-semibold text-neutral-700 dark:text-neutral-200 shrink-0">
                 {userProfile?.displayName ? userProfile.displayName.charAt(0).toUpperCase() : 'U'}
               </div>
-              <div className="truncate text-left">
-                <p className="text-xs font-medium text-neutral-900 dark:text-white truncate">
+              <div className="min-w-0 flex-1 text-left">
+                <p
+                  className="text-xs font-medium text-neutral-900 dark:text-white leading-tight truncate"
+                  title={userProfile?.displayName || 'User'}
+                >
                   {userProfile?.displayName || 'User'}
                 </p>
-                <span className="inline-block text-[10px] font-semibold uppercase text-emerald-700 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-950/70 px-1 rounded">
-                  {isMasterAdmin && !impersonatedBy ? 'Master Admin' : isAdmin || userProfile?.role === 'owner' ? 'Admin' : 'User'}
-                </span>
+                <p className="text-[10.5px] text-neutral-500 dark:text-neutral-400 leading-tight truncate">
+                  {userRoleLabel}
+                </p>
               </div>
             </div>
 
-            <div className="flex items-center space-x-1">
+            <div className="flex items-center gap-0.5 shrink-0">
               <button
+                type="button"
                 onClick={handleOpenChangePass}
                 title="Change Password"
-                className="p-1.5 text-neutral-500 hover:text-emerald-600 dark:hover:text-emerald-400 rounded-lg hover:bg-neutral-200/60 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+                className="p-1.5 text-neutral-400 hover:text-emerald-600 dark:hover:text-emerald-400 rounded-md hover:bg-neutral-200/60 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
               >
-                <KeyRound className="w-4 h-4" />
+                <KeyRound className="w-3.5 h-3.5" />
               </button>
               <button
+                type="button"
                 onClick={toggleTheme}
                 title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
-                className="p-1.5 text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200 rounded-lg hover:bg-neutral-200/60 dark:hover:bg-neutral-800 transition-colors"
+                className="p-1.5 text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 rounded-md hover:bg-neutral-200/60 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
               >
-                {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+                {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
               </button>
               <button
+                type="button"
                 onClick={() => signOut()}
                 title="Sign out"
-                className="p-1.5 text-neutral-500 hover:text-red-600 dark:hover:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
+                className="p-1.5 text-neutral-400 hover:text-red-600 dark:hover:text-red-400 rounded-md hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
               >
-                <LogOut className="w-4 h-4" />
+                <LogOut className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
-          <div className="px-2 pt-1 border-t border-neutral-200/50 dark:border-neutral-800/50 flex items-center justify-between text-[10px] text-neutral-400 dark:text-neutral-500">
+
+          <div className="px-1 pt-1.5 border-t border-neutral-200/50 dark:border-neutral-800/60 flex items-center justify-center gap-2 text-[10.5px] text-neutral-400 dark:text-neutral-500">
             <a
               href="/privacy-policy"
               onClick={(e) => {
@@ -440,11 +451,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 window.history.pushState({}, '', '/privacy-policy');
                 window.dispatchEvent(new PopStateEvent('popstate'));
               }}
-              className="hover:text-emerald-600 dark:hover:text-emerald-400 underline"
+              className="hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors whitespace-nowrap"
             >
               Privacy
             </a>
-            <span>&bull;</span>
+            <span className="text-neutral-300 dark:text-neutral-700">&middot;</span>
             <a
               href="/faq"
               onClick={(e) => {
@@ -452,11 +463,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 window.history.pushState({}, '', '/faq');
                 window.dispatchEvent(new PopStateEvent('popstate'));
               }}
-              className="hover:text-emerald-600 dark:hover:text-emerald-400 font-semibold text-neutral-600 dark:text-neutral-300 underline"
+              className="hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors whitespace-nowrap"
             >
               FAQ &amp; Guide
             </a>
-            <span>&bull;</span>
+            <span className="text-neutral-300 dark:text-neutral-700">&middot;</span>
             <a
               href="/terms-of-service"
               onClick={(e) => {
@@ -464,7 +475,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 window.history.pushState({}, '', '/terms-of-service');
                 window.dispatchEvent(new PopStateEvent('popstate'));
               }}
-              className="hover:text-emerald-600 dark:hover:text-emerald-400 underline"
+              className="hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors whitespace-nowrap"
             >
               Terms
             </a>
