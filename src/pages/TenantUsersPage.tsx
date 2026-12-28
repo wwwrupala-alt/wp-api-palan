@@ -133,9 +133,16 @@ export const TenantUsersPage: React.FC = () => {
     if (!orgId) return;
     setLoading(true);
     try {
-      const res = await fetch(`/api/admin/users?orgId=${encodeURIComponent(orgId)}`, {
-        headers: { 'x-organization-id': orgId },
-      });
+      const adminUid = userProfile?.uid || '';
+      const res = await fetch(
+        `/api/admin/users?orgId=${encodeURIComponent(orgId)}${adminUid ? `&adminId=${encodeURIComponent(adminUid)}` : ''}`,
+        {
+          headers: {
+            'x-organization-id': orgId,
+            ...(adminUid ? { 'x-admin-id': adminUid } : {}),
+          },
+        }
+      );
       if (res.ok) {
         const data = await res.json();
         setUsers(data.users || []);

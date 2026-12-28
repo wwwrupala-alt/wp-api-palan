@@ -784,12 +784,16 @@ export const MasterAdminPage: React.FC = () => {
     setViewingAdminUsers(adm);
     setLoadingAdminUsers(true);
     try {
-      const res = await fetch(`/api/admin/users?orgId=${encodeURIComponent(adm.organizationId)}`, {
-        headers: {
-          'x-organization-id': adm.organizationId,
-          'x-is-master': 'true',
-        },
-      });
+      const res = await fetch(
+        `/api/admin/users?orgId=${encodeURIComponent(adm.organizationId)}&adminId=${encodeURIComponent(adm.uid || '')}`,
+        {
+          headers: {
+            'x-organization-id': adm.organizationId,
+            ...(adm.uid ? { 'x-admin-id': adm.uid } : {}),
+            'x-is-master': 'true',
+          },
+        }
+      );
       const data = await res.json();
       if (res.ok && data.users) {
         setAdminUsersList(data.users);

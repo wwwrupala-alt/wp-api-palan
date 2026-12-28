@@ -418,6 +418,7 @@ export function saveOrgToDisk(orgId: string, orgData: Organization): void {
 
 export function invalidateUserCache(): void {
   inMemoryUserCache = null;
+  cachedMasterAdmins = null;
 }
 
 export function updateUserPasswordEverywhere(uid: string, newPassword: string): void {
@@ -1304,8 +1305,15 @@ export async function handleGetMasterCloudUsage(req: Request, res: Response): Pr
       const adminData = adminUser || null;
 
       // Users under this org calculated purely in-memory (0 additional reads!)
+      // Include isolated sub-user workspaces linked via adminOrganizationId or managedByAdminId
       const orgUsersCount = allUsers.filter(
-        (u) => u.organizationId === orgId && u.role === 'user'
+        (u) =>
+          u.role !== 'admin' &&
+          u.role !== 'owner' &&
+          u.role !== 'master_admin' &&
+          (u.adminOrganizationId === orgId ||
+            u.organizationId === orgId ||
+            (adminUser?.uid && u.managedByAdminId === adminUser.uid))
       ).length;
 
       const orgSent = orgData.stats?.sentMessages || 91;
@@ -1601,7 +1609,10 @@ export async function handleGetMasterAdmins(req: Request, res: Response): Promis
   try {
     const usersSnap = await getDocs(collection(serverDb, 'users'));
     const allUsers: UserProfile[] = [];
-    usersSnap.forEach((d) => allUsers.push({ ...(d.data() as UserProfile) }));
+    usersSnap.forEach((d) => {
+      const data = d.data() as UserProfile;
+      allUsers.push({ ...data, uid: data.uid || d.id });
+    });
 
     const orgsSnap = await getDocs(collection(serverDb, 'organizations')).catch(() => ({ docs: [] as any[] }));
     const orgMap = new Map<string, any>();
@@ -1617,8 +1628,15 @@ export async function handleGetMasterAdmins(req: Request, res: Response): Promis
         const orgData = orgMap.get(orgId) || {};
 
         // In-memory user count (Zero reads!)
+        // Match team users whose isolated workspace links back via adminOrganizationId or managedByAdminId
         const usersCount = allUsers.filter(
-          (d) => d.organizationId === orgId && d.role === 'user'
+          (d) =>
+            d.role !== 'admin' &&
+            d.role !== 'owner' &&
+            d.role !== 'master_admin' &&
+            ((orgId && d.adminOrganizationId === orgId) ||
+              (orgId && d.organizationId === orgId) ||
+              (u.uid && d.managedByAdminId === u.uid))
         ).length;
 
         const { loginPassword, ...safeAdmin } = u as any;
@@ -2456,6 +2474,7 @@ export async function handleGetAdminUsers(req: Request, res: Response): Promise<
         const { loginPassword, ...u } = data;
         users.push({
           ...u,
+          uid: data.uid || d.id,
           displayPassword: data.displayPassword || '(Password Protected)',
         });
       }
@@ -2581,8 +2600,20 @@ export async function handleCreateAdminUser(req: Request, res: Response): Promis
       console.warn('[CreateUser] Account cleanup warning:', cleanErr);
     }
 
+    const cleanUndefined = <T>(val: T): T => {
+      if (Array.isArray(val)) return val.map((item) => cleanUndefined(item)) as any;
+      if (val && typeof val === 'object') {
+        const out: any = {};
+        for (const [k, v] of Object.entries(val as any)) {
+          if (v !== undefined) out[k] = cleanUndefined(v);
+        }
+        return out;
+      }
+      return val;
+    };
+
     // 1. Create a brand-new, isolated organization workspace for this user (EMPTY subcollections = PURA BLANK NEW FRESH)
-    await setDoc(doc(serverDb, 'organizations', userOrgId), {
+    const userOrgDoc: Record<string, any> = {
       id: userOrgId,
       name: `${name}'s Workspace`,
       ownerId: userId,
@@ -2592,19 +2623,22 @@ export async function handleCreateAdminUser(req: Request, res: Response): Promis
       logoUrl: adminLogoUrl || '',
       contactPhone: adminContactPhone || '',
       adminBrandName: adminBrandName || '',
-      metaAppConfig: adminMetaConfig || undefined,
       subscription: {
         planName: designation || 'Team Member',
         status: status || 'active',
         features: permissions || {},
-        expiresAt,
+        ...(expiresAt ? { expiresAt } : {}),
         validityDays: Number(validityDays) || 30,
         maxWhatsAppNumbers: Math.max(1, Number(maxWhatsAppNumbers) || 1),
         maxUsers: 1,
       },
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-    });
+    };
+    if (adminMetaConfig !== undefined) {
+      userOrgDoc.metaAppConfig = adminMetaConfig;
+    }
+    await setDoc(doc(serverDb, 'organizations', userOrgId), cleanUndefined(userOrgDoc));
 
     // 2. Create the User profile pointing to their own fresh organization
     const userProfile: UserProfile = {
@@ -2631,7 +2665,7 @@ export async function handleCreateAdminUser(req: Request, res: Response): Promis
         planName: designation || 'Team Member',
         status: status || 'active',
         features: permissions || {},
-        expiresAt,
+        ...(expiresAt ? { expiresAt } : {}),
         validityDays: Number(validityDays) || 30,
         maxWhatsAppNumbers: Math.max(1, Number(maxWhatsAppNumbers) || 1),
       },
@@ -2639,7 +2673,7 @@ export async function handleCreateAdminUser(req: Request, res: Response): Promis
       updatedAt: new Date().toISOString(),
     };
 
-    await setDoc(doc(serverDb, 'users', userId), userProfile).catch(() => {});
+    await setDoc(doc(serverDb, 'users', userId), cleanUndefined(userProfile));
 
     // Save to disk and update cache immediately
     const diskUsers = loadUsersFromDisk();
